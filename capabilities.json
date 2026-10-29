@@ -1,20 +1,20 @@
 {
   "format": 1,
-  "detected_at_unix": 1793313203,
-  "compositor": "unknown",
-  "session_type": null,
+  "detected_at_unix": 1793317021,
+  "compositor": "kde_plasma",
+  "session_type": "wayland",
   "bedrock": false,
   "capabilities": {
-    "compositor": "unknown",
-    "support": "unknown",
+    "compositor": "kde_plasma",
+    "support": "specified",
     "entries": {
       "workspaces": "unknown",
       "borders": "unknown",
       "blur_rules": "unknown",
       "drag_to_workspace": "unknown",
       "config_suspend_restore": "unknown",
-      "layer_shell": "unavailable",
-      "session_lock": "unavailable",
+      "layer_shell": "unknown",
+      "session_lock": "unknown",
       "thumbnails": "unknown",
       "data_control": "unknown",
       "ext_workspace": "unknown",
@@ -24,9 +24,9 @@
     "complete": false
   },
   "evidence": {
-    "desktop_match": "unknown",
+    "desktop_match": "kde_plasma",
     "hyprland_instance": "absent",
-    "wayland_display": "absent"
+    "wayland_display": "present"
   },
   "limitations": [
     "Les protocoles Wayland, versions, GPU, sorties, IPC et pages natives restent à sonder.",
