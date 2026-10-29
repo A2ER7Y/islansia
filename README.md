@@ -45,11 +45,11 @@ Les commandes `install`, `update`, `plugins`, `mods` et `uninstall` refusent exp
 
 ## Paramètres
 
-L’application séparée se compile depuis `crates/islansia-settings` avec une toolchain compatible avec iced 0.7 et ses dépendances verrouillées :
+L’application séparée se compile depuis `crates/islansia-settings` avec Rust 1.65 et son propre verrou `crates/islansia-settings/Cargo.lock`. La construction requiert pkg-config et les en-têtes de fontconfig, freetype et expat (sur Fedora : `fontconfig-devel`, `freetype-devel`, `expat-devel`) :
 
 ```bash
-cargo check --manifest-path crates/islansia-settings/Cargo.toml
-cargo run --manifest-path crates/islansia-settings/Cargo.toml -- --config /chemin/vers/config.json
+cargo check --manifest-path crates/islansia-settings/Cargo.toml --locked
+cargo run --manifest-path crates/islansia-settings/Cargo.toml --locked -- --config /chemin/vers/config.json
 ```
 
 Aucun fichier n’est créé avant le bouton **Enregistrer**. Si une configuration existante est invalide, l’écriture est bloquée afin de préserver l’original. Les réglages natifs ne sont jamais écrits directement ; sur KDE détecté, l’interface propose seulement d’ouvrir System Settings.

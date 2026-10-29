@@ -1,8 +1,146 @@
 # Rapport de validation
 
-Date du contrôle : 2026-10-30. Périmètre : arbre de livraison du socle Islansia. Ce rapport ne constitue pas une release candidate et ne certifie aucune cible native.
+Rapport cumulatif du socle Islansia. Il ne constitue pas une release candidate et ne certifie aucune cible native. Chaque passe est datée ; une passe ultérieure ne lève une limite d’une passe précédente qu’avec une preuve rejouée sur l’arbre concerné.
 
-## Environnement
+## Passe 2 — 2026-10-30 — reprise sur machine de test
+
+Périmètre : première porte de sortie de `CURSOR.md` §7 (contrôles sans Rust, workspace principal, CLI, artefacts et compilation iced). Arbre de départ : contenu exact de `Islansia-socle(1).zip` (identique à `Islansia-socle.zip`, plus `CURSOR.md` et un renvoi dans `README.md`), suivi dans un dépôt git local, branche `dev`, sans dépôt distant.
+
+### Environnement
+
+- Distribution : Ultramarine Linux 44 (Plasma Edition), base Fedora 44 ; noyau 7.2.5 (fc44) ; x86_64.
+- Session : KDE Plasma sous Wayland selon `islansia detect` ; Bedrock non détecté.
+- Outils ajoutés avec le consentement explicite de l’utilisateur, par le gestionnaire de paquets de la distribution : `ShellCheck` 0.11.0-4.fc44, `python3-jsonschema` 4.23.0-7.fc44, `rustup` 1.29.0-8.fc44, `expat-devel` 2.9.0-1.fc44.
+- Toolchains Rust installées par rustup dans le dossier utilisateur, sans modification des fichiers du shell :
+  - 1.65.0, toolchain par défaut, identique à la CI et épinglée par `rust-toolchain.toml` : rustc 1.65.0 (897e37553 2022-11-02), cargo 1.65.0 (4bc8f24d3 2022-10-20), rustfmt 1.5.1, clippy 0.1.65 ;
+  - stable 1.99.1 (rustc 58cf8f9c3 2026-10-13), utilisée uniquement pour la résolution du verrou de l’application Paramètres.
+- Autres outils présents : Python 3.14.7, GCC 16.2.1, CMake 4.3.0, pkgconf 2.5.1, fontconfig-devel 2.17.0, freetype-devel 2.14.3.
+- La CI installe `jsonschema` 4.18.6 via pip ; la version locale 4.23.0 fournit la même API `Draft202012Validator` utilisée par le validateur. Cet écart de version est assumé pour cette passe.
+- Cargo 1.65 utilise l’index git de crates.io ; le répertoire de compilation était hors dépôt (variable `CARGO_TARGET_DIR` fournie par l’environnement de l’agent).
+- Isolation : tests et CLI exécutés avec `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` et `TMPDIR` dirigés vers un répertoire temporaire ; seules `CARGO_HOME` et `RUSTUP_HOME` désignaient la toolchain. Aucune configuration utilisateur réelle n’a été lue ou écrite. Aucune commande `launch`, `safe-mode` ou `config` ni aucun adaptateur natif n’a été exécuté.
+
+### Contrôles sans Rust
+
+| Commande | Attendu | Obtenu | Code |
+| --- | --- | --- | ---: |
+| `python3 scripts/validate_artifacts.py` | Réussite | Réussite, sortie ci-dessous | 0 |
+| `python3 -m py_compile scripts/validate_artifacts.py` | Réussite | Réussite | 0 |
+| `bash -n islansia.sh` | Réussite | Réussite | 0 |
+| `shellcheck islansia.sh` (0.11.0) | Aucun avertissement | Aucun avertissement | 0 |
+
+Sortie du validateur sur l’arbre final de cette passe (verrou réparé, `capabilities.json` régénéré) :
+
+```json
+{"cargo_lock_direct_pins": "present", "cargo_lock_graph": "closed", "native_release_claims": 0, "output_policies": 4, "risk_ids": 180, "schema": "valid", "support_matrix_rows": 16}
+```
+
+### Workspace Rust principal (Rust 1.65.0)
+
+| Commande | Attendu | Obtenu | Code |
+| --- | --- | --- | ---: |
+| `cargo fetch --locked`, verrou livré | Verrou accepté | Refus : « the lock file … needs to be updated but --locked was passed » | 101 |
+| `cargo fetch --locked`, verrou réparé | Verrou accepté | Accepté | 0 |
+| `cargo fmt --all -- --check`, arbre livré | Aucun écart | Écarts de mise en forme dans 14 fichiers | 1 |
+| `cargo fmt --all -- --check`, après `cargo fmt --all` | Aucun écart | Aucun écart | 0 |
+| `cargo test --workspace --locked` | Tests réussis | 57 réussis, 0 échec, avant et après formatage | 0 |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | Aucun avertissement | Aucun avertissement | 0 |
+
+Réparation du verrou selon `CURSOR.md` §7.2. Le verrou livré est conservé dans l’historique git. Une résolution candidate a été produite par Cargo 1.65.0 dans une copie isolée, avec le verrou livré comme préférence, puis comparée paquet par paquet :
+
+- `serde_derive` 1.0.152 était relié à `syn` 2.0.29 alors que son manifeste publié exige `syn` ^1.0.104 ; il est désormais relié à `syn` 1.0.109, déjà présent dans le verrou.
+- Dix paquets Windows n’étaient référencés par aucune dépendance et ont été retirés : `windows-sys` 0.59.0, `windows-targets` 0.52.6 et les huit crates `windows_*` 0.52.6.
+- Aucune version conservée ne change, aucune somme SHA-256 ne change, les sept pins directs des manifestes sont intacts. Le verrou passe de 74 à 64 paquets.
+
+Le formatage rustfmt ne modifie que des retours à la ligne et des indentations ; les 57 tests ont été rejoués après formatage.
+
+### CLI (binaire `islansia` compilé par Cargo 1.65.0)
+
+| Commande | Attendu | Obtenu | Code |
+| --- | --- | --- | ---: |
+| `islansia check-config config/default.json` | Configuration valide | `{"schema_version":1,"valid":true}` | 0 |
+| `islansia default-config` comparé à `config/default.json` | Identique | Identique en JSON et au caractère près | 0 |
+| `check-config` : JSON tronqué, champ inconnu, `schema_version` 2, spectre à 120 Hz, fichier absent | Refus typé | Cinq refus, messages sans chemin | 2 |
+| `check-config` : configuration v0 contenant `bubble` | Migration v0 → v1 en mémoire | `{"schema_version":1,"valid":true}`, fichier non réécrit | 0 |
+| `islansia detect` | Rapport sans valeur privée | KDE Plasma, session Wayland, 12 capacités `unknown`, `complete: false` | 0 |
+
+Le rapport de `detect` a été vérifié : il ne contient ni valeur de variable d’environnement, ni nom d’utilisateur, ni nom d’hôte, ni chemin personnel. Aucun fichier n’a été écrit dans les répertoires isolés.
+
+`capabilities.json` est désormais la sortie de `islansia detect` sur cette machine. Il décrit cette machine et ce compositeur sans sonde de protocole : ce n’est pas un cache universel, et aucune capacité `Unknown` n’y devient `Available`.
+
+### Lanceur `islansia.sh`
+
+CLI fournie par `ISLANSIA_CLI` ; `XDG_STATE_HOME` dans un répertoire temporaire.
+
+| Commande | Attendu | Obtenu | Code |
+| --- | --- | --- | ---: |
+| `status` | Aucune instance | `{"recorded_running":false}` | 0 |
+| `detect`, `check-config config/default.json`, `default-config`, `debug-report`, `help` | Sorties de diagnostic | Sorties attendues | 0 |
+| `doctor` | Rapport de détection, scène non validée sans pleamar | `{"scene_syntax":"not_validated_pleamar_absent"}` | 0 |
+| `install all`, `update all`, `plugins all`, `mods all`, `uninstall all` | Refus sans modification | Refus « non implémentée : aucune modification » | 2 |
+| Commande inconnue, `check-config` sans fichier, `stop` sans instance | Refus | Refus | 2 |
+
+Aucun fichier d’état n’a été créé.
+
+### Application Paramètres (iced 0.7.0)
+
+L’application reste hors du workspace principal et possède désormais son propre `crates/islansia-settings/Cargo.lock` (format v3, 347 paquets).
+
+Résolution contrôlée :
+
+1. Résolution brute par Cargo 1.65.0, non retenue : 343 paquets, dont 39 paquets compilés pour Linux qui déclarent un `rust-version` supérieur à 1.65, et au moins une crate en édition 2024 que Cargo 1.65 refuse de lire.
+2. Résolution retenue par Cargo 1.99.1 avec `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback`, à partir du `rust-version = "1.65"` du manifeste ; il restait `syn` 3.0.9 (Rust 1.71) et `twox-hash` 2.1.5 (Rust 1.81), exigés par des crates qui ne déclarent pas leur version minimale.
+3. Trois versions ciblées, chacune justifiée par l’index de crates.io ou par la compilation avec Rust 1.65.0 :
+
+| Crate | Version | Raison |
+| --- | --- | --- |
+| `foreign-types-macros` | 0.2.4 → 0.2.3 | 0.2.4 exige `syn` ^3, qui demande Rust 1.71 |
+| `unicode-width` | 0.1.14 → 0.1.13 | 0.1.14 appelle `wrapping_add_signed`, stabilisé en Rust 1.66, sans le déclarer |
+| `glyph_brush` | 0.7.12 → 0.7.8 | 0.7.11 et suivantes exigent `twox-hash` ^2 (Rust 1.81) ; 0.7.9 et 0.7.10 appellent `BuildHasher::hash_one`, stabilisé en Rust 1.71 |
+
+Versions principales retenues : iced 0.7.0, iced_winit 0.7.0, iced_wgpu 0.8.0, winit 0.27.5, wgpu 0.14.2, tokio 1.38.2, `smithay-clipboard` 0.7.0 avec `calloop` 0.12.4 (et `calloop` 0.10.6 pour winit).
+
+Bibliothèque expat : `servo-fontconfig-sys`, tiré par winit → `sctk-adwaita` → `crossfont`, dépend de `expat-sys` 2.1.6. Celui-ci utilise l’expat du système lorsque pkg-config le trouve ; sinon il compile une copie embarquée d’expat 2.1 que CMake 4.3 refuse (`cmake_minimum_required` antérieur à 3.5). La route retenue est l’expat du système via `expat-devel`, plutôt que cette copie ancienne.
+
+| Commande | Attendu | Obtenu | Code |
+| --- | --- | --- | ---: |
+| `cargo +1.65.0 check --manifest-path crates/islansia-settings/Cargo.toml --locked`, exploratoire avec `CMAKE_POLICY_VERSION_MINIMUM=3.5` et la copie embarquée d’expat | Compilation | Réussie ; artefacts supprimés ensuite par `cargo clean -p expat-sys`, résultat non retenu | 0 |
+| `cargo +1.65.0 build --manifest-path crates/islansia-settings/Cargo.toml --locked`, expat du système | Compilation et édition de liens | Réussie ; le script de `expat-sys` trouve expat 2.9.0 par pkg-config (`rustc-link-lib=expat`) sans appeler CMake ; aucun symbole expat embarqué dans le binaire, fontconfig et freetype du système liés | 0 |
+| `cargo +1.65.0 check --manifest-path crates/islansia-settings/Cargo.toml --locked` | Compilation | Réussie | 0 |
+| `cargo +1.65.0 clippy --manifest-path crates/islansia-settings/Cargo.toml --locked --all-targets -- -D warnings` | Aucun avertissement | Aucun avertissement | 0 |
+| `rustfmt +1.65.0 --edition 2021 --check crates/islansia-settings/src/main.rs`, après formatage de 7 lignes | Aucun écart | Aucun écart | 0 |
+
+Non validés : exécution de l’interface (une session Wayland jetable est nécessaire, `CURSOR.md` §6 interdisant de lancer `config` contre la session quotidienne), apparence, clavier, focus, texte agrandi, contraste, persistance depuis l’UI et lancement de System Settings. La dépendance directe `smithay-clipboard = "=0.7.0"` n’est pas utilisée par le code ; elle impose `calloop` 0.12 comme l’annonce son commentaire, mais la « résolution historique » citée n’a pas pu être retrouvée. Elle est conservée en attendant une décision.
+
+### Rejeu final sur l’arbre de fin de passe
+
+Toutes les commandes ci-dessous ont été rejouées après les commits de cette passe, avec `cargo` sans `+toolchain` : `rust-toolchain.toml` sélectionne 1.65.0. Tests et compilation dans l’environnement isolé décrit plus haut.
+
+| Commande | Code |
+| --- | ---: |
+| `python3 scripts/validate_artifacts.py` | 0 |
+| `python3 -m py_compile scripts/validate_artifacts.py` | 0 |
+| `bash -n islansia.sh` | 0 |
+| `shellcheck islansia.sh` | 0 |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo test --workspace --locked` (57 réussis) | 0 |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 |
+| `rustfmt --edition 2021 --check crates/islansia-settings/src/main.rs` | 0 |
+| `cargo check --manifest-path crates/islansia-settings/Cargo.toml --locked` | 0 |
+| `cargo clippy --manifest-path crates/islansia-settings/Cargo.toml --locked --all-targets -- -D warnings` | 0 |
+
+Aucun fichier n’a été écrit dans les répertoires `HOME`/`XDG_*` isolés. La première porte de `CURSOR.md` §7 est franchie pour le workspace, la CLI, les artefacts et la compilation iced ; la persistance par l’interface reste à tester en session jetable.
+
+### Non exécuté dans cette passe
+
+- pleamar : sources amont non chargées (accord séparé requis), binaire non construit, `pleamar --check` non exécuté ; syntaxe des scènes et comportement Luau non validés.
+- Aucun test natif (Hyprland, KDE Plasma/KWin, denial, pleamar-wm), visuel, GPU, multi-écran réel, hotplug, veille/reprise, réseau LRCLIB/MPRIS réel, accessibilité, endurance ou performance.
+- CI non exécutée (aucun dépôt distant) ; le workflow ne couvre pas encore l’application Paramètres.
+
+## Passe 1 — 2026-10-30 — arbre livré (historique conservé)
+
+Limites de cette passe levées par la passe 2 : toolchain Rust, rustfmt, tests, Clippy, acceptation du `Cargo.lock`, ShellCheck, exécution de la CLI et compilation iced. Limites maintenues : pleamar, exécution de l’interface Paramètres, intégrations natives et qualité.
+
+### Environnement
 
 - Linux, environnement de construction sans session Wayland détectée.
 - Compositeur : `unknown` ; Bedrock : non détecté.
@@ -11,7 +149,7 @@ Date du contrôle : 2026-10-30. Périmètre : arbre de livraison du socle Islans
 - Aucun paquet ou outil manquant n’a été installé, conformément à la règle de consentement explicite.
 - Aucune configuration utilisateur réelle n’a été lue ou modifiée par les tests.
 
-## Contrôles exécutés
+### Contrôles exécutés
 
 | Commande ou contrôle | Résultat obtenu | Preuve et limite |
 | --- | --- | --- |
@@ -30,7 +168,7 @@ Sortie agrégée du validateur après ajout du contrôle de fermeture :
 {"cargo_lock_direct_pins": "present", "cargo_lock_graph": "closed", "native_release_claims": 0, "output_policies": 4, "risk_ids": 180, "schema": "valid", "support_matrix_rows": 16}
 ```
 
-## Tests Rust présents mais non exécutés ici
+### Tests Rust présents mais non exécutés ici
 
 Le workspace principal contient **57 fonctions `#[test]`**. Leur présence ne prouve pas leur réussite sur cet arbre. Les commandes suivantes n’ont pas pu être exécutées après la reprise faute de toolchain :
 
@@ -42,32 +180,32 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 
 En conséquence, cette livraison ne revendique pas « 57 tests réussis », ni un formatage Rust vérifié, ni un Clippy propre. Le `Cargo.lock` a subi des contrôles TOML, de pins, de sommes et de fermeture du graphe, mais doit encore être accepté par `cargo test --locked`.
 
-## CLI
+### CLI
 
 Les routes Rust `detect`, `check-config` et `default-config` sont présentes dans les sources. Leur exécution n’a pas été possible sans binaire compilé. Le fichier `capabilities.json` a été généré par une sonde équivalente limitée à l’environnement, sans valeurs d’identifiants privés ; il n’est pas présenté comme la sortie d’une CLI exécutée.
 
 Le test de `check-config config/default.json` reste donc à effectuer. La validation JSON Schema du même fichier a, elle, réellement réussi.
 
-## ShellCheck
+### ShellCheck
 
 `bash -n` a réussi. ShellCheck étant absent, aucun résultat ShellCheck n’est revendiqué pour cet arbre. La CI prévoit `shellcheck islansia.sh`, mais une exécution CI future ne doit pas être anticipée comme un résultat acquis.
 
-## Application Paramètres iced
+### Application Paramètres iced
 
 La source de l’application est restaurée avec les pages Général, Confidentialité, Compositeur et Avancé. L’enregistrement est explicite ; une configuration existante invalide bloque l’écriture. Aucun contrôle natif n’est créé pour une capacité `Unknown`, et KDE expose seulement un lien vers System Settings.
 
 Non validés : compilation et résolution iced, apparence, clavier, focus, texte agrandi, contraste, lancement réel de System Settings, sauvegarde depuis l’UI et parcours sur session graphique. Le manifeste épingle iced 0.7.0 et `smithay-clipboard` 0.7.0, mais ces pins ne sont pas une preuve de compilation.
 
-## pleamar et Luau
+### pleamar et Luau
 
 Les fichiers de scène sont présents et leurs contraintes statiques ciblées passent. `pleamar --check shell/island.plm` n’a pas été exécuté car le binaire est absent. La syntaxe, les permissions réelles, le rendu, les animations, les événements et le comportement Luau restent donc non validés par le moteur au commit épinglé.
 
-## Intégrations natives et qualité non exécutées
+### Intégrations natives et qualité non exécutées
 
 Aucun test réel n’a été effectué sur Hyprland, KDE Plasma/KWin, denial ou pleamar-wm. Aucun test visuel, GPU, multi-écran réel, hotplug réel, veille/reprise, réseau LRCLIB/MPRIS réel, accessibilité assistée, endurance ou performance n’a été réalisé.
 
 Les mocks et la matrice ne doivent pas être convertis en affirmation de support. `denial` reste sans layer-shell au commit retenu. Aucune capacité `Unknown` n’a été transformée en succès.
 
-## Critère de livraison retenu
+### Critère de livraison retenu
 
 L’archive livre un **socle partiel et inspectable**, avec ses limites visibles. Elle ne déclare ni produit complet, ni installation propre, ni Safe Mode de session validé, ni rollback natif certifié, ni release. Les portes §20 restant ouvertes doivent être franchies avec des preuves reproduites sur cet arbre exact avant toute revendication supplémentaire.

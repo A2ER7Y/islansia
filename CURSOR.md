@@ -589,13 +589,13 @@ Le produit complet exige en plus : installation propre et existante, désinstall
 
 Cocher ces actions dans l’ordre :
 
-- [ ] Lire toutes les sources et consigner les versions locales.
-- [ ] Créer une zone de travail isolée sans toucher aux configurations réelles.
-- [ ] Rejouer le validateur d’artefacts, Bash et ShellCheck.
-- [ ] Faire accepter `Cargo.lock` par Cargo sans casser les pins.
-- [ ] Exécuter rustfmt, les tests du workspace et Clippy.
-- [ ] Tester la CLI et régénérer les artefacts sur la machine de test.
-- [ ] Compiler iced, créer son verrou et tester la persistance en répertoire temporaire.
+- [x] Lire toutes les sources et consigner les versions locales.
+- [x] Créer une zone de travail isolée sans toucher aux configurations réelles.
+- [x] Rejouer le validateur d’artefacts, Bash et ShellCheck.
+- [x] Faire accepter `Cargo.lock` par Cargo sans casser les pins.
+- [x] Exécuter rustfmt, les tests du workspace et Clippy.
+- [x] Tester la CLI et régénérer les artefacts sur la machine de test.
+- [ ] Compiler iced, créer son verrou et tester la persistance en répertoire temporaire. — Compilation et verrou faits le 2026-10-30 ; persistance par l’interface à tester en session jetable.
 - [ ] Construire pleamar au commit épinglé et valider les scènes.
 - [ ] Tester le démarrage/arrêt minimal en session jetable.
 - [ ] Terminer les filets de sécurité et leurs fault injections.
