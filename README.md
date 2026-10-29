@@ -63,7 +63,7 @@ Aucun fichier n’est créé avant le bouton **Enregistrer**. Si une configurati
 - L’agent, l’accessibilité privilégiée, RDP, l’injection et la capture ne sont pas activés pour tester.
 - `Unknown` signifie « non sondé », jamais « disponible ».
 
-Voir `COMPATIBILITY.md`, `RESTORE.md`, `docs/DECISIONS.md` et surtout `docs/VALIDATION.md` pour le périmètre réellement vérifié.
+Voir `COMPATIBILITY.md`, `RESTORE.md`, `docs/DECISIONS.md` et surtout `docs/VALIDATION.md` pour le périmètre réellement vérifié. Pour une reprise par Cursor ou un autre agent, suivre `CURSOR.md`.
 
 ## Licence et spécifications
 
