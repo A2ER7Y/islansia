@@ -148,22 +148,22 @@ impl Application for SettingsApp {
             Message::ResetGeometry => self.config.reset_geometry(),
             Message::Save => {
                 if !self.editable {
-                    self.status = "Enregistrement refusé : la configuration existante est invalide."
-                        .to_owned();
+                    self.status =
+                        "Enregistrement refusé : la configuration existante est invalide."
+                            .to_owned();
                 } else {
                     match self.config.save_atomic(&self.config_path) {
                         Ok(()) => self.status = "Configuration enregistrée.".to_owned(),
-                        Err(error) => {
-                            self.status = format!("Échec d’enregistrement : {error}")
-                        }
+                        Err(error) => self.status = format!("Échec d’enregistrement : {error}"),
                     }
                 }
             }
             Message::OpenKdeSettings => {
                 if self.detection.compositor == CompositorKind::KdePlasma {
                     self.status = match ProcessCommand::new("systemsettings").spawn() {
-                        Ok(_) => "Paramètres natifs KDE demandés, sans écriture par Islansia."
-                            .to_owned(),
+                        Ok(_) => {
+                            "Paramètres natifs KDE demandés, sans écriture par Islansia.".to_owned()
+                        }
                         Err(_) => "Application System Settings introuvable.".to_owned(),
                     };
                 }
