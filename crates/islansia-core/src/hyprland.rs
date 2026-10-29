@@ -31,9 +31,8 @@ pub fn sockets(runtime_dir: &Path, instance: &str) -> Result<HyprlandSockets> {
 }
 
 pub fn sockets_from_env() -> Result<HyprlandSockets> {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").ok_or_else(|| {
-        IslansiaError::InvalidConfig("XDG_RUNTIME_DIR absent".to_owned())
-    })?;
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .ok_or_else(|| IslansiaError::InvalidConfig("XDG_RUNTIME_DIR absent".to_owned()))?;
     let instance = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").map_err(|_| {
         IslansiaError::InvalidConfig("HYPRLAND_INSTANCE_SIGNATURE absent".to_owned())
     })?;

@@ -190,10 +190,7 @@ mod tests {
             fallback_route(false, true),
             FallbackRoute::RestoreLastValidGeneration
         );
-        assert_eq!(
-            fallback_route(false, false),
-            FallbackRoute::FrozenMareaPlm
-        );
+        assert_eq!(fallback_route(false, false), FallbackRoute::FrozenMareaPlm);
     }
 
     struct MockProcesses {

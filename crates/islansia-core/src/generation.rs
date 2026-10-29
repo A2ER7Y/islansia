@@ -75,11 +75,7 @@ impl GenerationStore {
     pub fn current_payload(&self) -> Result<Option<PathBuf>> {
         Ok(self
             .current()?
-            .map(|pointer| {
-                self.generations()
-                    .join(&pointer.generation)
-                    .join("payload")
-            }))
+            .map(|pointer| self.generations().join(&pointer.generation).join("payload")))
     }
 
     /// Prépare une génération complète sans modifier le pointeur actif.
@@ -167,7 +163,10 @@ impl GenerationStore {
         if let Some(previous) = previous {
             let history = self.root.join("history");
             std::fs::create_dir_all(&history)?;
-            write_json_atomic(&history.join(format!("{}.json", previous.generation)), &previous)?;
+            write_json_atomic(
+                &history.join(format!("{}.json", previous.generation)),
+                &previous,
+            )?;
         }
         write_json_atomic(&self.pointer_path(), &pointer)?;
         let reread: CurrentPointer = read_json(&self.pointer_path())?;
@@ -180,9 +179,9 @@ impl GenerationStore {
     }
 
     pub fn rollback(&self) -> Result<CurrentPointer> {
-        let current = self.current()?.ok_or_else(|| {
-            IslansiaError::InvalidState("aucune génération active".to_owned())
-        })?;
+        let current = self
+            .current()?
+            .ok_or_else(|| IslansiaError::InvalidState("aucune génération active".to_owned()))?;
         let previous_id = current.previous.ok_or_else(|| {
             IslansiaError::InvalidState("aucune génération précédente".to_owned())
         })?;
@@ -216,8 +215,7 @@ pub fn validate_relative_path(path: &Path) -> Result<()> {
         return Err(IslansiaError::UnsafePath(path.to_path_buf()));
     }
     if path.components().any(|component| {
-        !matches!(component, Component::Normal(_))
-            || component.as_os_str() == ".."
+        !matches!(component, Component::Normal(_)) || component.as_os_str() == ".."
     }) {
         return Err(IslansiaError::UnsafePath(path.to_path_buf()));
     }
@@ -288,9 +286,7 @@ fn copy_tree(
             }
             std::fs::copy(&source_path, &destination_path)?;
             let (sha256, bytes) = hash_file(&destination_path)?;
-            if entries.iter().map(|entry| entry.bytes).sum::<u64>() + bytes
-                > MAX_TOTAL_BYTES
-            {
+            if entries.iter().map(|entry| entry.bytes).sum::<u64>() + bytes > MAX_TOTAL_BYTES {
                 return Err(IslansiaError::InvalidState(
                     "génération supérieure à 512 Mio".to_owned(),
                 ));
@@ -328,7 +324,9 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
 }
 
 fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    let parent = path.parent().ok_or_else(|| IslansiaError::UnsafePath(path.to_path_buf()))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| IslansiaError::UnsafePath(path.to_path_buf()))?;
     std::fs::create_dir_all(parent)?;
     let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
     {
@@ -401,7 +399,10 @@ mod tests {
                 Err(IslansiaError::HealthCheck("crash simulé".to_owned()))
             })
             .is_err());
-        assert_eq!(store.current().unwrap().unwrap().generation, first.generation);
+        assert_eq!(
+            store.current().unwrap().unwrap().generation,
+            first.generation
+        );
     }
 
     #[test]

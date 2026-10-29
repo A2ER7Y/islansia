@@ -332,9 +332,9 @@ impl IslansiaConfig {
 
     pub fn save_atomic(&self, path: &Path) -> Result<()> {
         self.validate()?;
-        let parent = path.parent().ok_or_else(|| {
-            IslansiaError::UnsafePath(path.to_path_buf())
-        })?;
+        let parent = path
+            .parent()
+            .ok_or_else(|| IslansiaError::UnsafePath(path.to_path_buf()))?;
         std::fs::create_dir_all(parent)?;
         let temporary = temporary_path(path);
         let payload = serde_json::to_vec_pretty(self)?;
@@ -370,9 +370,9 @@ fn temporary_path(path: &Path) -> PathBuf {
 
 /// Migration explicite v0 → v1. Une version future est refusée, jamais devinée.
 pub fn migrate(mut value: serde_json::Value) -> Result<serde_json::Value> {
-    let object = value.as_object_mut().ok_or_else(|| {
-        IslansiaError::InvalidConfig("la racine doit être un objet".to_owned())
-    })?;
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| IslansiaError::InvalidConfig("la racine doit être un objet".to_owned()))?;
     let version = object
         .get("schema_version")
         .and_then(|value| value.as_u64())
@@ -415,9 +415,7 @@ impl ThemeDefinition {
             || !(0.0..=1.0).contains(&theme.opacity_resting)
             || !(0.0..=1.0).contains(&theme.opacity_active)
         {
-            return Err(IslansiaError::InvalidConfig(
-                "thème hors bornes".to_owned(),
-            ));
+            return Err(IslansiaError::InvalidConfig("thème hors bornes".to_owned()));
         }
         Ok(theme)
     }

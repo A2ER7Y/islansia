@@ -95,7 +95,10 @@ impl GeometrySettings {
             self.border_px,
             self.padding_px,
         ];
-        if nonnegative.iter().any(|value| !value.is_finite() || *value < 0.0) {
+        if nonnegative
+            .iter()
+            .any(|value| !value.is_finite() || *value < 0.0)
+        {
             return Err(IslansiaError::InvalidConfig(
                 "géométrie négative ou non finie".to_owned(),
             ));
@@ -118,9 +121,7 @@ impl GeometrySettings {
                 "largeurs min/compacte/max incohérentes".to_owned(),
             ));
         }
-        if self.compact_height_pct > self.expanded_height_pct
-            || self.expanded_height_pct > 0.9
-        {
+        if self.compact_height_pct > self.expanded_height_pct || self.expanded_height_pct > 0.9 {
             return Err(IslansiaError::InvalidConfig(
                 "hauteurs compacte/étendue incohérentes".to_owned(),
             ));

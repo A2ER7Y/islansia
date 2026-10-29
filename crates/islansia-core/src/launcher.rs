@@ -97,7 +97,11 @@ pub fn parse_exec(exec: &str) -> Result<LaunchCommand> {
         return Err(IslansiaError::InvalidConfig("Exec vide".to_owned()));
     }
     let program = words.remove(0);
-    if program == "sh" || program == "bash" || program.ends_with("/sh") || program.ends_with("/bash") {
+    if program == "sh"
+        || program == "bash"
+        || program.ends_with("/sh")
+        || program.ends_with("/bash")
+    {
         return Err(IslansiaError::InvalidConfig(
             "lancement shell implicite refusé".to_owned(),
         ));
@@ -190,8 +194,8 @@ pub fn circular_layout(count: usize, max_results: usize, radius: f64) -> Vec<Cir
     }
     (0..count)
         .map(|index| {
-            let angle = -std::f64::consts::FRAC_PI_2
-                + index as f64 * std::f64::consts::TAU / count as f64;
+            let angle =
+                -std::f64::consts::FRAC_PI_2 + index as f64 * std::f64::consts::TAU / count as f64;
             CirclePoint {
                 x: radius * angle.cos(),
                 y: radius * angle.sin(),
@@ -215,7 +219,11 @@ pub fn filter_entries<'a>(entries: &'a [UnifiedEntry], query: &str) -> Vec<&'a U
         b.favorite
             .cmp(&a.favorite)
             .then_with(|| b.recent.cmp(&a.recent))
-            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+            .then_with(|| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+            })
             .then_with(|| a.id.cmp(&b.id))
     });
     filtered
@@ -272,6 +280,8 @@ mod tests {
         assert_eq!(filter_entries(&entries, "a").len(), 2);
         let points = circular_layout(2, 12, 100.0);
         assert_eq!(points.len(), 2);
-        assert!(points.iter().all(|point| point.x.abs() + point.y.abs() > 90.0));
+        assert!(points
+            .iter()
+            .all(|point| point.x.abs() + point.y.abs() > 90.0));
     }
 }

@@ -32,9 +32,9 @@ pub fn parse_lrc(input: &str) -> Result<Lyrics> {
         let mut rest = line;
         let mut timestamps = Vec::new();
         while rest.starts_with('[') {
-            let end = rest.find(']').ok_or_else(|| {
-                IslansiaError::InvalidConfig("crochet LRC non fermé".to_owned())
-            })?;
+            let end = rest
+                .find(']')
+                .ok_or_else(|| IslansiaError::InvalidConfig("crochet LRC non fermé".to_owned()))?;
             let tag = &rest[1..end];
             if let Some(timestamp) = parse_timestamp(tag) {
                 timestamps.push(timestamp);
@@ -195,7 +195,9 @@ impl BoundedLyricsCache {
 
     pub fn remove(&mut self, key: &str) {
         if let Some(entry) = self.entries.remove(key) {
-            self.used_bytes = self.used_bytes.saturating_sub(key.len() + entry.value.len());
+            self.used_bytes = self
+                .used_bytes
+                .saturating_sub(key.len() + entry.value.len());
         }
     }
 
@@ -221,9 +223,7 @@ impl RetryPolicy {
 
     /// `jitter` appartient à 0..1 et est fourni par l’appelant pour des tests déterministes.
     pub fn delay_ms(&self, attempt: u32, retry_after_ms: Option<u64>, jitter: f64) -> u64 {
-        let exponential = self
-            .base_delay_ms
-            .saturating_mul(1_u64 << attempt.min(10));
+        let exponential = self.base_delay_ms.saturating_mul(1_u64 << attempt.min(10));
         let jittered = (exponential as f64 * (0.5 + jitter.clamp(0.0, 1.0) * 0.5)) as u64;
         jittered
             .min(self.max_delay_ms)
@@ -239,7 +239,10 @@ mod tests {
     fn lrc_synchronise_et_ligne_courante_seulement_en_lecture() {
         let lyrics = parse_lrc("[00:01.00]première\n[00:03.50]troisième").unwrap();
         assert_eq!(current_line(&lyrics, 2_000, true).unwrap().text, "première");
-        assert_eq!(current_line(&lyrics, 4_000, true).unwrap().text, "troisième");
+        assert_eq!(
+            current_line(&lyrics, 4_000, true).unwrap().text,
+            "troisième"
+        );
         assert!(current_line(&lyrics, 4_000, false).is_none());
     }
 

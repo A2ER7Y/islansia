@@ -85,8 +85,18 @@ pub fn redact_text(input: &str, home: Option<&str>) -> String {
         .map(|word| {
             let lower = word.to_ascii_lowercase();
             let sensitive_key = [
-                "password", "passwd", "token", "secret", "api_key", "apikey", "title",
-                "lyrics", "clipboard", "track_title", "authorization", "cookie",
+                "password",
+                "passwd",
+                "token",
+                "secret",
+                "api_key",
+                "apikey",
+                "title",
+                "lyrics",
+                "clipboard",
+                "track_title",
+                "authorization",
+                "cookie",
             ]
             .iter()
             .any(|key| {
@@ -215,13 +225,8 @@ mod tests {
 
     #[test]
     fn les_logs_ne_contiennent_pas_de_champ_media_structure() {
-        let json = serde_json::to_value(DebugReport::new(
-            BTreeMap::new(),
-            None,
-            &[],
-            None,
-        ))
-        .unwrap();
+        let json =
+            serde_json::to_value(DebugReport::new(BTreeMap::new(), None, &[], None)).unwrap();
         assert!(json.get("media").is_none());
         assert!(json.get("clipboard").is_none());
     }

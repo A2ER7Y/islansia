@@ -1,6 +1,4 @@
-use crate::capability::{
-    Capability, CapabilitySet, CapabilityState, CompositorKind, SupportLevel,
-};
+use crate::capability::{Capability, CapabilitySet, CapabilityState, CompositorKind, SupportLevel};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -32,16 +30,16 @@ impl DetectionReport {
             .map(|name| ((*name).to_owned(), std::env::var(name).ok()))
             .collect::<BTreeMap<_, _>>();
         let bedrock = Path::new("/bedrock/etc/os-release").exists()
-            || values.get("BEDROCK_STRATA").and_then(|v| v.as_ref()).is_some();
+            || values
+                .get("BEDROCK_STRATA")
+                .and_then(|v| v.as_ref())
+                .is_some();
         Self::from_values(&values, bedrock)
     }
 
     /// Sonde pure et testable. Les valeurs d’environnement ne sont pas recopiées
     /// dans le rapport : seules leur présence et des identifiants non sensibles le sont.
-    pub fn from_values(
-        values: &BTreeMap<String, Option<String>>,
-        bedrock: bool,
-    ) -> Self {
+    pub fn from_values(values: &BTreeMap<String, Option<String>>, bedrock: bool) -> Self {
         let desktop = values
             .get("XDG_CURRENT_DESKTOP")
             .and_then(|value| value.as_deref())
@@ -131,7 +129,10 @@ mod tests {
     #[test]
     fn detection_hyprland_ne_deduit_pas_les_protocoles() {
         let values = BTreeMap::from([
-            ("HYPRLAND_INSTANCE_SIGNATURE".to_owned(), Some("test".to_owned())),
+            (
+                "HYPRLAND_INSTANCE_SIGNATURE".to_owned(),
+                Some("test".to_owned()),
+            ),
             ("WAYLAND_DISPLAY".to_owned(), Some("wayland-1".to_owned())),
         ]);
         let report = DetectionReport::from_values(&values, false);
@@ -145,10 +146,7 @@ mod tests {
 
     #[test]
     fn hors_wayland_lock_et_layer_sont_indisponibles() {
-        let values = BTreeMap::from([(
-            "XDG_CURRENT_DESKTOP".to_owned(),
-            Some("KDE".to_owned()),
-        )]);
+        let values = BTreeMap::from([("XDG_CURRENT_DESKTOP".to_owned(), Some("KDE".to_owned()))]);
         let report = DetectionReport::from_values(&values, false);
         assert_eq!(report.compositor, CompositorKind::KdePlasma);
         assert_eq!(

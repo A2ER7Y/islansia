@@ -1,6 +1,4 @@
-use crate::capability::{
-    Capability, CapabilitySet, CapabilityState, CompositorKind, SupportLevel,
-};
+use crate::capability::{Capability, CapabilitySet, CapabilityState, CompositorKind, SupportLevel};
 use crate::{IslansiaError, Result};
 use serde::{Deserialize, Serialize};
 
@@ -150,7 +148,8 @@ impl CompositorAdapter for MockAdapter {
     }
 
     fn suspend_native_surfaces(&mut self) -> Result<SuspensionToken> {
-        self.capabilities.require(Capability::ConfigSuspendRestore)?;
+        self.capabilities
+            .require(Capability::ConfigSuspendRestore)?;
         if self.suspended {
             return Err(IslansiaError::InvalidState(
                 "surfaces déjà suspendues".to_owned(),
@@ -184,7 +183,12 @@ impl CompositorAdapter for MockAdapter {
 
     fn focus_workspace(&mut self, id: &str) -> Result<()> {
         self.capabilities.require(Capability::Workspaces)?;
-        if !self.snapshot.workspaces.iter().any(|workspace| workspace.id == id) {
+        if !self
+            .snapshot
+            .workspaces
+            .iter()
+            .any(|workspace| workspace.id == id)
+        {
             return Err(IslansiaError::InvalidState(
                 "workspace absent de la source native".to_owned(),
             ));

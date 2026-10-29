@@ -172,7 +172,10 @@ mod tests {
         assert!(installed.enabled);
         assert_eq!(installed.availability(), PluginAvailability::Enabled);
         let incompatible = InstalledPlugin::new(plugin(99));
-        assert_eq!(incompatible.availability(), PluginAvailability::IncompatibleApi);
+        assert_eq!(
+            incompatible.availability(),
+            PluginAvailability::IncompatibleApi
+        );
     }
 
     #[test]

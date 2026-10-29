@@ -125,16 +125,15 @@ mod tests {
 
     #[test]
     fn une_capacite_inconnue_n_est_jamais_un_succes() {
-        let capabilities = CapabilitySet::unknown(CompositorKind::KdePlasma, SupportLevel::Specified);
+        let capabilities =
+            CapabilitySet::unknown(CompositorKind::KdePlasma, SupportLevel::Specified);
         assert!(capabilities.require(Capability::LayerShell).is_err());
     }
 
     #[test]
     fn denial_epingle_n_annonce_pas_layer_shell() {
-        let mut capabilities = CapabilitySet::unknown(
-            CompositorKind::Denial,
-            SupportLevel::ExperimentalDegraded,
-        );
+        let mut capabilities =
+            CapabilitySet::unknown(CompositorKind::Denial, SupportLevel::ExperimentalDegraded);
         capabilities.set(Capability::LayerShell, CapabilityState::Unavailable);
         assert_eq!(
             capabilities.state(Capability::LayerShell),

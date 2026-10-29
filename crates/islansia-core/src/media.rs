@@ -105,7 +105,10 @@ pub struct SkipRule {
 
 impl SkipRule {
     pub fn validate(&self) -> Result<()> {
-        if self.track.artist.is_empty() || self.track.title.is_empty() || self.track.source.is_empty() {
+        if self.track.artist.is_empty()
+            || self.track.title.is_empty()
+            || self.track.source.is_empty()
+        {
             return Err(IslansiaError::InvalidConfig(
                 "clé de skip incomplète".to_owned(),
             ));
@@ -191,7 +194,12 @@ pub struct PositionEstimator {
 }
 
 impl PositionEstimator {
-    pub fn new(position_ms: u64, monotonic_ms: u64, playing: bool, duration_ms: Option<u64>) -> Self {
+    pub fn new(
+        position_ms: u64,
+        monotonic_ms: u64,
+        playing: bool,
+        duration_ms: Option<u64>,
+    ) -> Self {
         Self {
             base_position_ms: position_ms,
             base_monotonic_ms: monotonic_ms,
@@ -207,7 +215,9 @@ impl PositionEstimator {
             0
         };
         let position = self.base_position_ms.saturating_add(elapsed);
-        self.duration_ms.map(|duration| position.min(duration)).unwrap_or(position)
+        self.duration_ms
+            .map(|duration| position.min(duration))
+            .unwrap_or(position)
     }
 
     pub fn resync(&mut self, position_ms: u64, monotonic_ms: u64, playing: bool) {
@@ -218,7 +228,12 @@ impl PositionEstimator {
 
     /// Après veille/reprise, l’horloge murale n’est jamais extrapolée : l’appelant
     /// fournit une position MPRIS fraîche.
-    pub fn resume_from_suspend(&mut self, fresh_position_ms: u64, monotonic_ms: u64, playing: bool) {
+    pub fn resume_from_suspend(
+        &mut self,
+        fresh_position_ms: u64,
+        monotonic_ms: u64,
+        playing: bool,
+    ) {
         self.resync(fresh_position_ms, monotonic_ms, playing);
     }
 
@@ -260,7 +275,8 @@ impl ActivePlayerSelector {
     }
 
     pub fn remove(&mut self, bus_identity: &str) {
-        self.players.retain(|player| player.bus_identity != bus_identity);
+        self.players
+            .retain(|player| player.bus_identity != bus_identity);
     }
 
     pub fn active(&self) -> Option<&str> {
@@ -323,8 +339,14 @@ mod tests {
         let rule = SkipRule {
             track: metadata().key(),
             segments: vec![
-                SkipSegment { from_ms: 0, to_ms: 12_000 },
-                SkipSegment { from_ms: 180_000, to_ms: 195_000 },
+                SkipSegment {
+                    from_ms: 0,
+                    to_ms: 12_000,
+                },
+                SkipSegment {
+                    from_ms: 180_000,
+                    to_ms: 195_000,
+                },
             ],
             enabled: true,
         };
@@ -334,11 +356,19 @@ mod tests {
             Some(12_000)
         );
         assert_eq!(
-            skip_target(&rule, PlaybackObservation::Position { position_ms: 181_000 }),
+            skip_target(
+                &rule,
+                PlaybackObservation::Position {
+                    position_ms: 181_000
+                }
+            ),
             Some(195_000)
         );
         assert_eq!(
-            skip_target(&rule, PlaybackObservation::ManualSeek { position_ms: 5_000 }),
+            skip_target(
+                &rule,
+                PlaybackObservation::ManualSeek { position_ms: 5_000 }
+            ),
             None
         );
     }
