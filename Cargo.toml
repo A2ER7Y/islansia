@@ -1,0 +1,19 @@
+[workspace]
+members = [
+    "crates/islansia-core",
+    "crates/islansia-cli",
+]
+exclude = ["crates/islansia-settings"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.63"
+license = "MIT"
+repository = "https://example.invalid/islansia"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+strip = "debuginfo"

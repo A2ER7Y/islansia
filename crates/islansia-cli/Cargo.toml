@@ -1,0 +1,16 @@
+[package]
+name = "islansia-cli"
+version = "0.1.0"
+description = "Commandes non destructives d’Islansia"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "islansia"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "=3.2.25", features = ["derive"] }
+islansia-core = { path = "../islansia-core" }
+serde_json = "=1.0.96"

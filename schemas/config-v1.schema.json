@@ -1,0 +1,383 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/islansia/schemas/config-v1.schema.json",
+  "title": "Configuration Islansia v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "language": {
+      "enum": [
+        "fr",
+        "en"
+      ]
+    },
+    "island": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "attach": {
+          "enum": [
+            "attached",
+            "detached",
+            "auto"
+          ]
+        },
+        "edge": {
+          "enum": [
+            "top",
+            "bottom",
+            "left",
+            "right"
+          ]
+        },
+        "alignment": {
+          "enum": [
+            "start",
+            "center",
+            "end"
+          ]
+        },
+        "outputs": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "mode"
+              ],
+              "properties": {
+                "mode": {
+                  "const": "primary"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "mode"
+              ],
+              "properties": {
+                "mode": {
+                  "const": "all"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "mode",
+                "outputs"
+              ],
+              "properties": {
+                "mode": {
+                  "const": "named"
+                },
+                "outputs": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "mode",
+                "outputs"
+              ],
+              "properties": {
+                "mode": {
+                  "const": "selected"
+                },
+                "outputs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "uniqueItems": true
+                }
+              }
+            }
+          ]
+        },
+        "geometry": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "margin_edge_pct": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 0.2
+            },
+            "margin_lateral_pct": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 0.2
+            },
+            "offset_x_pct": {
+              "type": "number",
+              "minimum": -0.2,
+              "maximum": 0.2
+            },
+            "offset_y_pct": {
+              "type": "number",
+              "minimum": -0.2,
+              "maximum": 0.2
+            },
+            "compact_width_pct": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "min_width_pct": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "max_width_pct": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "compact_height_pct": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 0.9
+            },
+            "expanded_height_pct": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 0.9
+            },
+            "radius_px": {
+              "type": "number",
+              "minimum": 0
+            },
+            "border_px": {
+              "type": "number",
+              "minimum": 0
+            },
+            "padding_px": {
+              "type": "number",
+              "minimum": 0
+            },
+            "safe_area": {
+              "type": "boolean"
+            },
+            "exclusive_zone": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4096
+            }
+          }
+        },
+        "opacity": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "resting": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "active": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
+        },
+        "animation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "duration_scale": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 4
+            },
+            "reduced_motion": {
+              "type": "boolean"
+            },
+            "stagger_ms": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200
+            }
+          }
+        },
+        "spectrum": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "bands": {
+              "enum": [
+                4,
+                8,
+                16
+              ]
+            },
+            "max_frequency_hz": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60
+            },
+            "gain": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 4
+            },
+            "monochrome": {
+              "type": "boolean"
+            }
+          }
+        },
+        "hide_on_lock": {
+          "type": "boolean"
+        }
+      }
+    },
+    "dock": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "display_mode": {
+          "enum": [
+            "intelligent",
+            "normal",
+            "hidden"
+          ]
+        },
+        "auto_hide_delay_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "magnification": {
+          "type": "boolean"
+        },
+        "thumbnail_width": {
+          "const": 320
+        },
+        "thumbnail_height": {
+          "const": 180
+        }
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "clipboard_history": {
+          "type": "boolean"
+        },
+        "clipboard_text_only": {
+          "type": "boolean"
+        },
+        "clear_clipboard_on_lock": {
+          "type": "boolean"
+        },
+        "mask_media_on_lock": {
+          "type": "boolean"
+        },
+        "mask_lyrics_on_lock": {
+          "type": "boolean"
+        },
+        "mask_notifications_on_lock": {
+          "type": "boolean"
+        },
+        "debug_include_logs": {
+          "type": "boolean"
+        },
+        "clipboard_ttl_seconds": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "media": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "lyrics_enabled": {
+          "type": "boolean"
+        },
+        "lyrics_cache_quota_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483648
+        },
+        "lyrics_failure_ttl_seconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lyrics_recalibration_ms": {
+          "type": "integer",
+          "minimum": 2000,
+          "maximum": 3000
+        }
+      }
+    },
+    "extensions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "auto_update": {
+          "const": "none"
+        },
+        "plugins_enabled": {
+          "type": "boolean"
+        },
+        "mods_enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "theme": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "type": "string",
+          "minLength": 1
+        },
+        "minimum_luminance": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "minimum_contrast": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 21
+        },
+        "high_contrast": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "required": [
+    "schema_version"
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "detected_at_unix": 1793313203,
+  "compositor": "unknown",
+  "session_type": null,
+  "bedrock": false,
+  "capabilities": {
+    "compositor": "unknown",
+    "support": "unknown",
+    "entries": {
+      "workspaces": "unknown",
+      "borders": "unknown",
+      "blur_rules": "unknown",
+      "drag_to_workspace": "unknown",
+      "config_suspend_restore": "unknown",
+      "layer_shell": "unavailable",
+      "session_lock": "unavailable",
+      "thumbnails": "unknown",
+      "data_control": "unknown",
+      "ext_workspace": "unknown",
+      "output_management": "unknown",
+      "native_settings": "unknown"
+    },
+    "complete": false
+  },
+  "evidence": {
+    "desktop_match": "unknown",
+    "hyprland_instance": "absent",
+    "wayland_display": "absent"
+  },
+  "limitations": [
+    "Les protocoles Wayland, versions, GPU, sorties, IPC et pages natives restent à sonder.",
+    "Unknown ne signifie ni disponible ni absent.",
+    "Ce rapport ne certifie aucune cible de release."
+  ]
+}

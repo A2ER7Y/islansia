@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "language": "fr",
+  "island": {
+    "enabled": true,
+    "attach": "auto",
+    "edge": "top",
+    "alignment": "center",
+    "outputs": {
+      "mode": "primary"
+    },
+    "geometry": {
+      "margin_edge_pct": 0.008,
+      "margin_lateral_pct": 0.01,
+      "offset_x_pct": 0.0,
+      "offset_y_pct": 0.0,
+      "compact_width_pct": 0.22,
+      "min_width_pct": 0.12,
+      "max_width_pct": 0.5,
+      "compact_height_pct": 0.052,
+      "expanded_height_pct": 0.32,
+      "radius_px": 18.0,
+      "border_px": 1.0,
+      "padding_px": 10.0,
+      "safe_area": true,
+      "exclusive_zone": 0
+    },
+    "opacity": {
+      "resting": 0.5,
+      "active": 0.8
+    },
+    "animation": {
+      "enabled": true,
+      "duration_scale": 1.0,
+      "reduced_motion": false,
+      "stagger_ms": 40
+    },
+    "spectrum": {
+      "enabled": true,
+      "bands": 16,
+      "max_frequency_hz": 60,
+      "gain": 1.0,
+      "monochrome": false
+    },
+    "hide_on_lock": true
+  },
+  "dock": {
+    "enabled": true,
+    "display_mode": "intelligent",
+    "auto_hide_delay_ms": 500,
+    "magnification": false,
+    "thumbnail_width": 320,
+    "thumbnail_height": 180
+  },
+  "privacy": {
+    "clipboard_history": false,
+    "clipboard_text_only": true,
+    "clipboard_ttl_seconds": 3600,
+    "clear_clipboard_on_lock": true,
+    "mask_media_on_lock": true,
+    "mask_lyrics_on_lock": true,
+    "mask_notifications_on_lock": true,
+    "debug_include_logs": true
+  },
+  "media": {
+    "enabled": true,
+    "lyrics_enabled": true,
+    "lyrics_cache_quota_bytes": 524288000,
+    "lyrics_failure_ttl_seconds": 86400,
+    "lyrics_recalibration_ms": 2500
+  },
+  "extensions": {
+    "auto_update": "none",
+    "plugins_enabled": false,
+    "mods_enabled": false
+  },
+  "theme": {
+    "active": "nuit",
+    "minimum_luminance": 0.08,
+    "minimum_contrast": 4.5,
+    "high_contrast": false
+  }
+}

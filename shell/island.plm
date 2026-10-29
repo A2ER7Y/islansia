@@ -1,0 +1,60 @@
+// Socle minimal Islansia. Aucun service natif non déclaré n’est utilisé.
+import "palette.plm"
+
+scene Islansia {
+    surface {
+        size: full, 128
+        anchor: top
+        margin: 0
+        reserve: 0
+        screens: each
+    }
+
+    permissions { services: "clock" }
+    service clock { time: text = "--:--"; date: text }
+
+    fact expanded = false
+    event toggle
+    event safe_mode
+
+    prop panel_width = 320 ~calm
+    prop panel_height = 56 ~calm
+    follow panel_width = if(expanded, 500, 320)
+    follow panel_height = if(expanded, 104, 56)
+
+    box hit {
+        from: screen.width / 2 - panel_width / 2, 8
+        size: panel_width, panel_height
+        corner: 24
+        color: coal
+        opacity: 94%
+        cursor: pointer
+    }
+    text clock.time {
+        at: screen.width / 2, 35
+        anchor: center
+        size: 16
+        weight: 600
+        color: ink
+    }
+    text "Islansia — socle minimal" {
+        at: screen.width / 2, 70
+        anchor: center
+        size: 12
+        color: accent
+        show: expanded
+    }
+    text "Capacités natives non certifiées par cette scène" {
+        at: screen.width / 2, 91
+        anchor: center
+        size: 10.5
+        color: ink
+        opacity: 65%
+        show: expanded
+    }
+
+    on toggle { toggle expanded }
+    on press hit { toggle expanded }
+    on key Escape { expanded = false }
+    on safe_mode { expanded = false }
+}

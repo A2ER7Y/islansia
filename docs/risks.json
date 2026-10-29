@@ -1,0 +1,2486 @@
+{
+  "format": 1,
+  "source_document": "docs/spec/architecture-pleamar.md",
+  "source_sha256": "eea6464ebf770b9804f328b0f1bab2b1136797685b0d8345b505ef3872d5a041",
+  "interpretation": "Les statuts décrivent les risques documentaires, pas 180 bugs avérés ni 180 correctifs implémentés.",
+  "entries": [
+    {
+      "id": 1,
+      "risk": "Avec un fournisseur de configuration Lua, `hyprctl keyword` est refusé (« use eval ») ; un cas Omarchy montre aussi un code de sortie 0 malgré le refus. Ce n’est pas une suppression de `keyword` pour les configurations classiques.",
+      "mitigation": "Pilotage runtime Lua via `hyprctl eval` / API Lua ; toujours lire stderr, même si le code de sortie vaut 0.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "hyprctl",
+          "url": "https://github.com/hyprwm/Hyprland/blob/main/docs/hyprctl.1.rst"
+        },
+        {
+          "title": "cas Omarchy #6968",
+          "url": "https://github.com/basecamp/omarchy/issues/6968"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 4,
+      "risk": "Binds multi-modificateurs signalés comme capricieux en 0.55/0.56 ; le correctif 0.57 annoncé n’a pas été retrouvé dans une release officielle.",
+      "mitigation": "Conserver des binds simples pour le chemin critique ; tester les combinaisons sur la version épinglée au lieu de présumer le correctif.",
+      "documentary_status": "Non confirmé",
+      "sources": [
+        {
+          "title": "releases à contrôler",
+          "url": "https://github.com/hyprwm/Hyprland/releases"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 22,
+      "risk": "La syntaxe des layer-rules a changé autour de 0.53 : bloc `match` avec `namespace`, propriétés booléennes ; ce n’est pas un changement propre à 0.56.",
+      "mitigation": "Blur ciblant le namespace pleamar exact avec `hl.layer_rule({ match = { namespace = … }, blur = true })`, selon la version épinglée.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "layer-rules",
+          "url": "https://wiki.hypr.land/configuring/core/rules/layer-rules/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 23,
+      "risk": "Des cas de fond de blur périmé ont été rapportés ; fréquence et versions concernées ne sont pas établies.",
+      "mitigation": "Test visuel sur le pin ; si reproduit, augmenter l’opacité du mode silence et désactiver l’optimisation concernée.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "discussion #14525",
+          "url": "https://github.com/hyprwm/Hyprland/discussions/14525"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 24,
+      "risk": "Les layer-rules documentées exposent notamment blur, xray, animation et order, mais pas de propriété `opacity` générale.",
+      "mitigation": "Opacité 50/80 % gérée dans la scène `.plm`, jamais par le compositeur.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "propriétés layer-rules",
+          "url": "https://wiki.hypr.land/configuring/core/rules/layer-rules/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 53,
+      "risk": "`hl.dsp.*` décrit une action : dans une fonction il faut la passer à `hl.dispatch()` ; avec `hl.bind()`, l’action est fournie au binding.",
+      "mitigation": "Convention absolue dans tout `hyprland.lua` ; test unitaire des dispatchers générés.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "dispatchers",
+          "url": "https://wiki.hypr.land/configuring/core/dispatchers/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 54,
+      "risk": "Le cas retrouvé venait d’un dispatcher non exécuté, pas d’une preuve que `hyprland.start` serait systématiquement trop tôt. Une race de démarrage reste possible sur une machine donnée.",
+      "mitigation": "Corriger d’abord #53 ; n’ajouter signal tardif/retry que si les logs démontrent une race de readiness.",
+      "documentary_status": "Non confirmé",
+      "sources": [
+        {
+          "title": "discussion #12798",
+          "url": "https://github.com/hyprwm/Hyprland/discussions/12798"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 55,
+      "risk": "Le choix du moniteur principal au démarrage peut être ambigu en multi-écran ; ce n’est pas l’absence absolue de tout moniteur par défaut.",
+      "mitigation": "L’île choisit son écran explicitement par nom et mémorise ce choix, jamais « le premier ».",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "cas multi-écran",
+          "url": "https://forum.hypr.land/t/how-to-focus-main-monitor-main-workspace-at-startup/2026"
+        },
+        {
+          "title": "moniteurs",
+          "url": "https://wiki.hypr.land/Configuring/Basics/Monitors/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 56,
+      "risk": "Focus fenêtre/workspace désynchronisé en multi-monitor (#6146)",
+      "mitigation": "Ne jamais supposer fenêtre focusée = workspace focusé",
+      "documentary_status": "Confirmé (cas)",
+      "sources": [
+        {
+          "title": "Hyprland #6146",
+          "url": "https://github.com/hyprwm/Hyprland/issues/6146"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 57,
+      "risk": "L’IPC historique `/tmp/hypr` a été remplacé par `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/` ; les outils figés sur l’ancien chemin échouent.",
+      "mitigation": "Résolution via `XDG_RUNTIME_DIR` + `HYPRLAND_INSTANCE_SIGNATURE` ; sockets `.socket.sock` et `.socket2.sock`.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "IPC officiel",
+          "url": "https://wiki.hypr.land/IPC/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 58,
+      "risk": "Race au login : client IPC peut ne jamais s'abonner (Waybar #4279)",
+      "mitigation": "`launch` attend un event IPC de test avant de déclarer le démarrage OK",
+      "documentary_status": "Confirmé (cas)",
+      "sources": [
+        {
+          "title": "Waybar #4279",
+          "url": "https://github.com/Alexays/Waybar/issues/4279"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 59,
+      "risk": "L’IPC peut changer entre builds de développement, mais le renommage du socket « par hash » n’est pas confirmé et contredit le chemin officiel stable par instance.",
+      "mitigation": "Pin stable testé ; détecter version et capacités IPC après update ; conserver la résolution officielle par HIS.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "IPC officiel",
+          "url": "https://wiki.hypr.land/IPC/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 60,
+      "risk": "Des artefacts XWayland/fullscreen ont été rapportés dans des contextes précis ; rien ne prouve un comportement universel ni son absence sous KDE.",
+      "mitigation": "Tests jeux/fullscreen par GPU et compositeur ; documenter le cas reproduit, sans correctif global non sourcé.",
+      "documentary_status": "Non confirmé (généralisation)",
+      "sources": [
+        {
+          "title": "exemple #2941",
+          "url": "https://github.com/hyprwm/Hyprland/issues/2941"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 61,
+      "risk": "Flicker motion blur/wobble + xray documenté sur 0.56.0 ; un retour indique une correction dans un `-git` ultérieur.",
+      "mitigation": "Ne pas activer cette combinaison sur la layer de l’île avec le pin affecté ; retester avant de lever la restriction.",
+      "documentary_status": "Confirmé (versionnée)",
+      "sources": [
+        {
+          "title": "rapport et suivi",
+          "url": "https://forum.hypr.land/t/hyprland-motion-blur-xray-flickering/2066"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 62,
+      "risk": "Certains moniteurs varient en luminance avec le refresh rate ; VRR=2 était un contournement historique, pas un réglage universel.",
+      "mitigation": "VRR auto par défaut ; proposer VRR=2/fullscreen-only seulement si le phénomène est reproduit sur le moniteur.",
+      "documentary_status": "Confirmé (matériel-dépendant)",
+      "sources": [
+        {
+          "title": "moniteurs",
+          "url": "https://wiki.hypr.land/Configuring/Basics/Monitors/"
+        },
+        {
+          "title": "ancien FAQ",
+          "url": "https://wiki.hyprland.org/0.41.0/FAQ/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 5,
+      "risk": "Quickshell utilise des API privées Qt : un paquet construit contre un autre couple Qt/private-headers peut devenir incompatible ou exiger une reconstruction.",
+      "mitigation": "`doctor` vérifie versions build/runtime Qt et Quickshell avant update ; reconstruction et rollback de génération si nécessaire.",
+      "documentary_status": "Confirmé (paquetage)",
+      "sources": [
+        {
+          "title": "cas #932",
+          "url": "https://github.com/quickshell-mirror/quickshell/issues/932"
+        },
+        {
+          "title": "changelog",
+          "url": "https://quickshell.org/changelog/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 25,
+      "risk": "Des segfaults ont été rapportés sur des builds précis, notamment `-git` ; « fréquents sur tout quickshell-git » est trop général.",
+      "mitigation": "Baseline stable 0.3.2, jamais `-git` pour une release Islansia ; conserver les rapports de crash reproductibles.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "releases",
+          "url": "https://github.com/quickshell-mirror/quickshell/releases"
+        },
+        {
+          "title": "changelog",
+          "url": "https://quickshell.org/changelog/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 26,
+      "risk": "Le nom D-Bus du serveur de notifications est unique : un autre daemon déjà enregistré empêche le second de prendre ce nom.",
+      "mitigation": "Doctor + Safe Mode détectent le conflit (dunst/mako/autre shell) avant lancement.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "Notifications Quickshell",
+          "url": "https://quickshell.org/docs/types/Quickshell.Services.Notifications/NotificationServer"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 27,
+      "risk": "Boucle crash-relaunch infinie possible",
+      "mitigation": "Superviseur avec backoff : 3 crashs/30 s = abandon + Safe Mode",
+      "documentary_status": "Prévention (architecture)",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 28,
+      "risk": "Des crashs `FileView`/watchChanges et des problèmes de watcher ont existé ; le changelog récent annonce des corrections. Les sauvegardes atomiques restent un cas à tester.",
+      "mitigation": "Baseline 0.3.2 ; hot-reload avec debounce et gestion supprimer/recréer ; ne pas figer l’ancien bug comme actif.",
+      "documentary_status": "Obsolète / partiellement corrigé",
+      "sources": [
+        {
+          "title": "changelog",
+          "url": "https://quickshell.org/changelog/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 29,
+      "risk": "Plusieurs crashs au hotplug, à la création de layers ou au session-lock ont été corrigés dans les versions récentes ; tous les scénarios matériels ne sont pas couverts.",
+      "mitigation": "Tester hotplug tôt ; rester à jour en patch releases ; scénarios lock sans moniteur obligatoires.",
+      "documentary_status": "Partiellement corrigé",
+      "sources": [
+        {
+          "title": "changelog",
+          "url": "https://quickshell.org/changelog/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 42,
+      "risk": "Crash EGL au unlock en dock multi-écran rapporté dans un contexte précis ; à retester sur la baseline actuelle.",
+      "mitigation": "Scénario lock/unlock multi-écran dans les tests ; collecter versions Qt/driver.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "Quickshell #1087",
+          "url": "https://github.com/quickshell-mirror/quickshell/issues/1087"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 43,
+      "risk": "Sockets IPC fantômes après crash → IPC vers instance morte (end-4 #3630)",
+      "mitigation": "`launch` nettoie les sockets orphelines avant démarrage",
+      "documentary_status": "Confirmé (cas downstream)",
+      "sources": [
+        {
+          "title": "end-4 #3630",
+          "url": "https://github.com/end-4/dots-hyprland/issues/3630"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 44,
+      "risk": "Crash sur event Hyprland inattendu (`openwindow` workspace non tracké)",
+      "mitigation": "Tout handler d'event tolère un état inconnu",
+      "documentary_status": "Confirmé (cas downstream)",
+      "sources": [
+        {
+          "title": "end-4 #3516",
+          "url": "https://github.com/end-4/dots-hyprland/issues/3516"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 45,
+      "risk": "Déchargement d’un `PanelWindow` associé à un crash dans un cas COSMIC précis ; pas une règle pour tous les compositeurs.",
+      "mitigation": "Préférer cacher les fenêtres persistantes ; tester destruction/recréation par compositeur avant de généraliser.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "COSMIC #1590",
+          "url": "https://github.com/pop-os/cosmic-comp/issues/1590"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 46,
+      "risk": "Des crashes de popup liés à `PopupAnchor.item` ont été rapportés et figurent parmi les corrections récentes.",
+      "mitigation": "Baseline 0.3.2 + gardes de taille avant ouverture ; ne pas décrire le bug comme nécessairement actif.",
+      "documentary_status": "Obsolète / corrigé",
+      "sources": [
+        {
+          "title": "changelog",
+          "url": "https://quickshell.org/changelog/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 47,
+      "risk": "Des ordres d’initialisation toplevel/workspaces ont provoqué des crashes dans des configurations précises.",
+      "mitigation": "Ordre d’init strict et état inconnu toléré ; retester sur 0.3.2.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "Quickshell #1133",
+          "url": "https://github.com/quickshell-mirror/quickshell/issues/1133"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 48,
+      "risk": "Un log SNI `RegisteredStatusNotifierItems NoReply` peut signaler une déconnexion, mais ne prouve pas à lui seul la mort du watcher.",
+      "mitigation": "Module tray tolère la déconnexion et se réabonne ; diagnostiquer le propriétaire D-Bus avant de conclure.",
+      "documentary_status": "Non confirmé (cause)",
+      "sources": [
+        {
+          "title": "cas Caelestia #1053",
+          "url": "https://github.com/caelestia-dots/shell/issues/1053"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 49,
+      "risk": "`QFont::fromString: Invalid description \"(empty)\"` est un warning de description vide ; ce n’est pas nécessairement un crash.",
+      "mitigation": "Fallback de police toujours défini ; corriger la valeur vide plutôt que masquer le log.",
+      "documentary_status": "Confirmé (warning)",
+      "sources": [
+        {
+          "title": "cas Quickshell #1215",
+          "url": "https://github.com/quickshell-mirror/quickshell/issues/1215"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 50,
+      "risk": "Des cas d’utilisation après destruction/UAF asynchrone existent ; ils ne démontrent pas que tout binding vers un singleton est interdit.",
+      "mitigation": "Encapsuler les singletons dans des propriétés stables, annuler les callbacks à destruction ; tester le hot-reload.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "cas Caelestia #1161",
+          "url": "https://github.com/caelestia-dots/shell/issues/1161"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 51,
+      "risk": "Un crash dans jemalloc a été observé lors d’un hot-reload ; la stack seule ne prouve pas que jemalloc est la cause racine (corruption du heap possible en amont).",
+      "mitigation": "Conserver core dump + rapport ; Safe Mode ; ne pas supprimer/remplacer jemalloc comme « correctif » sans preuve.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "Omarchy #7362",
+          "url": "https://github.com/omacom/omarchy/issues/7362"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 52,
+      "risk": "Les boucles de bindings QML sont un risque de conception et peuvent bloquer l’UI ; ce n’est pas un bug propre à Quickshell.",
+      "mitigation": "Bindings en arbre, jamais en cycle ; warnings de binding loop traités en CI.",
+      "documentary_status": "Prévention (QML)",
+      "sources": [
+        {
+          "title": "Qt QML",
+          "url": "https://doc.qt.io/qt-6/qml-qtquick-frameanimation.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 6,
+      "risk": "Quickshell : `position` n’est généralement pas réévalué pendant une lecture linéaire (optimisation documentée) ; `lengthSupported` non réactif est corrigé dans les versions récentes.",
+      "mitigation": "Plan B : Timer/FrameAnimation appelant explicitement `positionChanged()` pendant l’observation ; baseline 0.3.2. Socle pleamar : tester son service media séparément.",
+      "documentary_status": "Partiellement corrigé",
+      "sources": [
+        {
+          "title": "MprisPlayer",
+          "url": "https://quickshell.org/docs/types/Quickshell.Services.Mpris/MprisPlayer"
+        },
+        {
+          "title": "changelog",
+          "url": "https://quickshell.org/changelog/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 11,
+      "risk": "Des clients/builds Spotify ont historiquement renvoyé `Position = 0` ; ce n’est pas établi comme propriété permanente de toute version actuelle.",
+      "mitigation": "Extrapolation bornée + recalage ; vérifier `CanSeek`/`CanControl` ; désactiver le skip si le client testé ne fournit pas une position fiable.",
+      "documentary_status": "Partiellement confirmé (historique)",
+      "sources": [
+        {
+          "title": "Waybar #2065",
+          "url": "https://github.com/Alexays/Waybar/issues/2065"
+        },
+        {
+          "title": "MPRIS",
+          "url": "https://specifications.freedesktop.org/mpris/latest/Player_Interface.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 12,
+      "risk": "La spec exige `mpris:trackid` lorsqu’un morceau existe, mais Quickshell documente des players qui l’omettent ou le réutilisent ; `uniqueId` identifie le player, pas le morceau.",
+      "mitigation": "Détection par métadonnées normalisées + trackid quand fiable ; ne jamais utiliser `MprisPlayer.uniqueId` comme identifiant de piste.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "spec MPRIS",
+          "url": "https://specifications.freedesktop.org/mpris/latest/Player_Interface.html"
+        },
+        {
+          "title": "tolérance Quickshell",
+          "url": "https://quickshell.org/docs/types/Quickshell.Services.Mpris/MprisPlayer"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 13,
+      "risk": "Des modules Waybar ont conservé des métadonnées après disparition/arrêt du player dans des bugs précis ; ce n’est pas une loi MPRIS universelle.",
+      "mitigation": "Écouter la disparition du nom sur le bus et vider l’état, pas seulement lire `PlaybackStatus`.",
+      "documentary_status": "Confirmé (cas)",
+      "sources": [
+        {
+          "title": "Waybar #3107",
+          "url": "https://github.com/Alexays/Waybar/issues/3107"
+        },
+        {
+          "title": "#3879",
+          "url": "https://github.com/Alexays/Waybar/issues/3879"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 14,
+      "risk": "MPRIS ne définit pas de player actif global ; `playerctld` suit celui ayant l’activité la plus récente.",
+      "mitigation": "Priorité documentée : dernier player en lecture/actif selon événements ; comportement déterministe en cas d’égalité.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "playerctl/playerctld",
+          "url": "https://github.com/altdesktop/playerctl"
+        },
+        {
+          "title": "manuel",
+          "url": "https://man.archlinux.org/man/extra/playerctl/playerctl.1.en"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 15,
+      "risk": "Flatpak autorise par défaut `org.mpris.MediaPlayer2.$FLATPAK_ID` et ses sous-noms ; une permission manuelle concerne surtout une application utilisant un autre nom D-Bus.",
+      "mitigation": "Doctor compare le nom MPRIS réel à l’ID Flatpak ; guider Flatseal uniquement si le nom non conforme est confirmé.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "permissions Flatpak",
+          "url": "https://docs.flatpak.org/en/latest/sandbox-permissions.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 16,
+      "risk": "playerctl #360 documente des players qui ignorent la durée d’un seek relatif et appliquent environ trois secondes.",
+      "mitigation": "Règles de skip : `SetPosition` absolu avec le `TrackId` courant si `CanSeek` ; vérification post-seek, sans retry en boucle.",
+      "documentary_status": "Confirmé (cas)",
+      "sources": [
+        {
+          "title": "playerctl #360",
+          "url": "https://github.com/altdesktop/playerctl/issues/360"
+        },
+        {
+          "title": "SetPosition",
+          "url": "https://specifications.freedesktop.org/mpris/latest/Player_Interface.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 17,
+      "risk": "Des builds Spotify ont historiquement exposé un volume MPRIS absent ou non inscriptible ; cela dépend du client réel.",
+      "mitigation": "Lire `volumeSupported`/`CanControl` ; slider désactivé si non supporté, sinon optimisme borné avec retour d’état.",
+      "documentary_status": "Partiellement confirmé (historique)",
+      "sources": [
+        {
+          "title": "playerctl #20",
+          "url": "https://github.com/altdesktop/playerctl/issues/20"
+        },
+        {
+          "title": "MPRIS",
+          "url": "https://specifications.freedesktop.org/mpris/latest/Player_Interface.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 2,
+      "risk": "Un arrêt ou une déconnexion PipeWire peut laisser CAVA sans données dans certains cas ; le freeze Plasma associé n’est pas une conséquence universelle.",
+      "mitigation": "Heartbeat CAVA dans le pont Rust ; relance bornée ; mode silence si absent ; ne jamais laisser le shell attendre indéfiniment.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "CAVA #692",
+          "url": "https://github.com/karlstav/cava/issues/692"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 10,
+      "risk": "Wine/Proton peut bégayer avec certains quanta bas selon matériel et graphe ; `pulse.min.quantum` est un réglage contextualisé, pas un fix universel.",
+      "mitigation": "Ne rien modifier automatiquement ; doctor mesure et propose un profil par application avec retour arrière.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "PipeWire — dépannage",
+          "url": "https://wiki.archlinux.org/title/PipeWire/Troubleshooting"
+        },
+        {
+          "title": "propriétés",
+          "url": "https://docs.pipewire.org/page_man_pipewire-props_7.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 18,
+      "risk": "CAVA peut conserver l’ancien sink dans certains changements de périphérique ; le comportement dépend de sa configuration et du session manager.",
+      "mitigation": "Le pont Rust suit le default sink et redémarre/reconfigure CAVA seulement sur changement confirmé.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "CAVA #692",
+          "url": "https://github.com/karlstav/cava/issues/692"
+        },
+        {
+          "title": "WirePlumber",
+          "url": "https://pipewire.pages.freedesktop.org/wireplumber/daemon/configuration/settings.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 19,
+      "risk": "WirePlumber restaure par défaut les propriétés des streams (`node.stream.restore-props = true`) ; la copie exacte de volumes entre toutes les apps d’un même role n’est pas démontrée.",
+      "mitigation": "Ne pas désactiver globalement la restauration ; option `node.stream.restore-props = false` seulement après reproduction et avec explication.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "paramètres WirePlumber",
+          "url": "https://pipewire.pages.freedesktop.org/wireplumber/daemon/configuration/settings.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 20,
+      "risk": "Les volumes par app ne sont pas généralement non persistants : WirePlumber restaure leurs propriétés par défaut ; l’identification de certains streams peut toutefois varier.",
+      "mitigation": "S’appuyer d’abord sur WirePlumber ; sauvegarde Islansia optionnelle seulement pour les cas où l’identification/restauration échoue.",
+      "documentary_status": "Obsolète (formulation)",
+      "sources": [
+        {
+          "title": "restauration WirePlumber",
+          "url": "https://pipewire.pages.freedesktop.org/wireplumber/daemon/configuration/settings.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 21,
+      "risk": "PipeWire ne se résume pas à un « volume logarithmique » : l’API et les clients exposent notamment des mappings linéaire/cubique selon le chemin utilisé.",
+      "mitigation": "Choisir explicitement une courbe `linear` ou `cubic` cohérente avec l’API ; supprimer « log » des libellés techniques.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "configuration client PipeWire",
+          "url": "https://docs.pipewire.org/devel/page_man_pipewire-client_conf_5.html"
+        },
+        {
+          "title": "propriétés",
+          "url": "https://docs.pipewire.org/page_man_pipewire-props_7.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 63,
+      "risk": "Sans limite explicite, `wpctl set-volume` peut dépasser 100 % et provoquer de la distorsion numérique.",
+      "mitigation": "Mixeur : limite 1.0 par défaut (`-l 1.0` si wpctl est utilisé) ; boost 1.5 uniquement sur action explicite.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "wpctl",
+          "url": "https://man.archlinux.org/man/wpctl.1.en"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 64,
+      "risk": "Un parsing `pw-dump`/jq peut sélectionner le mauvais objet si les hypothèses sur les nodes sont fausses ; c’est un risque d’implémentation, pas un bug PipeWire recensé.",
+      "mitigation": "Source de vérité = événements/properties PipeWire-WirePlumber et default metadata, pas de parsing texte ad hoc.",
+      "documentary_status": "Prévention (conception)",
+      "sources": [
+        {
+          "title": "propriétés PipeWire",
+          "url": "https://docs.pipewire.org/page_man_pipewire-props_7.html"
+        },
+        {
+          "title": "WirePlumber",
+          "url": "https://pipewire.pages.freedesktop.org/wireplumber/daemon/configuration/settings.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 65,
+      "risk": "Un scheduler agressif a déjà provoqué des underruns PipeWire dans une configuration documentée ; la priorité fifo 49 n’est pas une panne universelle.",
+      "mitigation": "Ne jamais RT-prioriser PipeWire automatiquement via ananicy-cpp/sched-ext ; profils Performance soumis à test audio.",
+      "documentary_status": "Confirmé (cas)",
+      "sources": [
+        {
+          "title": "system76-scheduler #114",
+          "url": "https://github.com/pop-os/system76-scheduler/issues/114"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 66,
+      "risk": "Aucune source fiable ne confirme qu’un volume supérieur à 80 % puisse crasher PipeWire « sur certaines configs » dans la forme annoncée.",
+      "mitigation": "Ne pas utiliser ce risque pour justifier le cap ; conserver 100 % par défaut uniquement pour éviter la distorsion (#63).",
+      "documentary_status": "Non confirmé",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 67,
+      "risk": "Des pertes audio après suspend ont été rapportées selon driver/matériel ; un processus en état D ne se répare pas proprement par un simple restart automatique.",
+      "mitigation": "Après réveil : resync MPRIS/paroles et diagnostic audio ; restart PipeWire/WirePlumber seulement avec confirmation si le service est réellement en échec.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "mpv #9992",
+          "url": "https://github.com/mpv-player/mpv/issues/9992"
+        },
+        {
+          "title": "cas Arch",
+          "url": "https://bbs.archlinux.org/viewtopic.php?id=274296"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 68,
+      "risk": "La non-redétection d’un casque après suspend dépend du driver, du device et du profil ; ce n’est pas systématique.",
+      "mitigation": "Doctor audio après réveil si le device manque ; ne pas réinitialiser le graphe sans symptôme.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "mpv #11065",
+          "url": "https://github.com/mpv-player/mpv/issues/11065"
+        },
+        {
+          "title": "dépannage",
+          "url": "https://wiki.archlinux.org/title/PipeWire/Troubleshooting"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 69,
+      "risk": "Des crackles Bluetooth en charge/jeu sont documentés, mais le couple SBC-XQ → AAC comme fix universel n’est pas confirmé et dépend des codecs du casque.",
+      "mitigation": "Tester les codecs supportés par device ; proposition WirePlumber réversible, jamais de forçage AAC automatique.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "dépannage PipeWire",
+          "url": "https://wiki.archlinux.org/title/PipeWire/Troubleshooting"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 70,
+      "risk": "EasyEffects/JamesDSP ajoutent des nodes d’effets au graphe ; « polluent » ne doit pas conduire à masquer de vraies apps.",
+      "mitigation": "Mixeur filtre par classes/propriétés des nodes et regroupe les effets séparément des applications sources.",
+      "documentary_status": "Confirmé (graphe)",
+      "sources": [
+        {
+          "title": "EasyEffects",
+          "url": "https://github.com/wwmm/easyeffects"
+        },
+        {
+          "title": "nodes PipeWire",
+          "url": "https://docs.pipewire.org/page_man_pipewire-props_7.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 71,
+      "risk": "Un quantum trop bas pour la charge/le matériel peut provoquer xruns et crackles ; ils ne sont pas garantis à une valeur donnée.",
+      "mitigation": "Islansia ne touche jamais le quantum global ; tests avec `pw-top` avant tout profil utilisateur.",
+      "documentary_status": "Confirmé (conditionnel)",
+      "sources": [
+        {
+          "title": "dépannage PipeWire",
+          "url": "https://wiki.archlinux.org/title/PipeWire/Troubleshooting"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 72,
+      "risk": "`pipewire-media-session` est l’ancien session manager, remplacé par WirePlumber ; faire tourner deux session managers peut créer des conflits selon les paquets/services.",
+      "mitigation": "Doctor vérifie qu’un seul session manager audio est actif ; ne pas supprimer un paquet sans vérifier les dépendances.",
+      "documentary_status": "Confirmé (historique)",
+      "sources": [
+        {
+          "title": "annonce Void",
+          "url": "https://voidlinux.org/news/2023/05/audio-breakage.html"
+        },
+        {
+          "title": "WirePlumber releases",
+          "url": "https://pipewire.pages.freedesktop.org/wireplumber/resources/releases.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 7,
+      "risk": "Les animations dépendent de l’avancement des frames, mais « les springs ralentissent sous charge CPU » n’est pas confirmé comme loi technique de `SpringAnimation`.",
+      "mitigation": "Cap de vélocité avec `maxVelocity` si nécessaire ; profiler ; option « réduire les animations » ; ne pas promettre 60 fps sous saturation.",
+      "documentary_status": "Non confirmé (généralisation)",
+      "sources": [
+        {
+          "title": "SpringAnimation",
+          "url": "https://doc.qt.io/qt-6/qml-qtquick-springanimation.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 33,
+      "risk": "Le fractional scaling peut produire du texte ou des alignements imparfaits selon Qt, plateforme et géométrie ; pas un bug universel de tout centrage.",
+      "mitigation": "Snapping pixel sur la bulle quand pertinent ; tests à 1,25/1,5/1,75.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "Qt/Wayland",
+          "url": "https://wiki.archlinux.org/title/Qt"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 73,
+      "risk": "Une MAJ partielle ou des plugins Qt incompatibles peuvent provoquer `Ignoring QPA plugin` et empêcher le démarrage.",
+      "mitigation": "Doctor = cohérence versions Qt/plugins ; jamais de MAJ partielle Arch.",
+      "documentary_status": "Confirmé (paquetage)",
+      "sources": [
+        {
+          "title": "Arch — Qt",
+          "url": "https://wiki.archlinux.org/title/Qt"
+        },
+        {
+          "title": "maintenance Arch",
+          "url": "https://wiki.archlinux.org/title/System_maintenance#Partial_upgrades_are_unsupported"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 74,
+      "risk": "Un remplacement incorrect de bibliothèques chargées peut crasher ; une mise à jour atomique laisse souvent l’ancien inode au processus, mais les chargements ultérieurs/ABI mixtes restent risqués.",
+      "mitigation": "Redémarrer le shell après toute MAJ Qt : précaution simple et sûre, sans affirmer qu’un crash différé est systématique.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "bibliothèques partagées",
+          "url": "https://www.debian.org/doc/debian-policy/ch-sharedlibs.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 75,
+      "risk": "`qt6ct` n’est pas intrinsèquement incompatible avec QML ; seuls certains thèmes/plugins ou variables d’environnement incohérents causent un problème.",
+      "mitigation": "Doctor signale seulement une erreur reproduite et la configuration de platformtheme concernée.",
+      "documentary_status": "Non confirmé (généralisation)",
+      "sources": [
+        {
+          "title": "Qt et qt6ct",
+          "url": "https://wiki.archlinux.org/title/Qt"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 77,
+      "risk": "Un mismatch HarfBuzz/fontconfig après MAJ n’a pas été confirmé dans la forme originale ; des stacks partiellement mises à jour restent risquées.",
+      "mitigation": "Restart shell après MAJ fontes ; vérifier cohérence des paquets avant d’accuser une bibliothèque précise.",
+      "documentary_status": "Non confirmé",
+      "sources": [
+        {
+          "title": "maintenance Arch",
+          "url": "https://wiki.archlinux.org/title/System_maintenance#Partial_upgrades_are_unsupported"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 36,
+      "risk": "Sans couverture de fontes et shaping adaptés, les paroles CJK/RTL/emoji peuvent produire tofu ou une segmentation incorrecte.",
+      "mitigation": "Noto Sans CJK + Noto Color Emoji et fallback explicite ; tests CJK, RTL,ZWJ et variation selectors.",
+      "documentary_status": "Prévention confirmée",
+      "sources": [
+        {
+          "title": "emoji Qt 6.9",
+          "url": "https://www.qt.io/blog/emoji-in-qt-6.9"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 78,
+      "risk": "Des tofu emoji ont été observés selon fontconfig/version Qt ; Qt 6.9 a amélioré segmentation et CBDT/COLRv0/COLRv1, donc l’ancien contournement n’est pas universel.",
+      "mitigation": "Fallback déclaré pour l’île ; doctor conditionné à la version Qt/fontconfig et au cas effectivement reproduit.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "Qt 6.9",
+          "url": "https://www.qt.io/blog/emoji-in-qt-6.9"
+        },
+        {
+          "title": "cas Fedora",
+          "url": "https://discussion.fedoraproject.org/t/qt-based-apps-use-low-quality-black-and-white-emoji/81017"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 79,
+      "risk": "Le cas antialias/Noto CBDT/emoji invisibles est documenté notamment dans un contexte Firefox/fontconfig ; il ne faut pas l’ériger en règle Qt universelle.",
+      "mitigation": "Doctor fontes seulement si reproduit ; tester `useEmbeddedBitmaps` et les alternatives CBDT/COLR selon stack.",
+      "documentary_status": "Partiellement confirmé (contexte)",
+      "sources": [
+        {
+          "title": "Red Hat #1954359",
+          "url": "https://bugzilla.redhat.com/show_bug.cgi?id=1954359"
+        },
+        {
+          "title": "cas NixOS",
+          "url": "https://discourse.nixos.org/t/firefox-doesnt-render-noto-color-emojis/51202"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 80,
+      "risk": "Les glyphes privés d’une Nerd Font ne sont pas résolus si la police n’est ni installée ni dans le fallback.",
+      "mitigation": "Police d’icônes externalisée en config ; vérifier la couverture des glyphes dans doctor.",
+      "documentary_status": "Prévention (fontes)",
+      "sources": [
+        {
+          "title": "fontconfig",
+          "url": "https://www.freedesktop.org/wiki/Software/fontconfig/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 81,
+      "risk": "Fcitx 5 sous Wayland dépend de la matrice Qt × compositeur × protocoles : les modules IM ne sont pas toujours requis ; les anciennes variantes text-input Qt<6.7 étaient surtout supportées par KWin.",
+      "mitigation": "Doctor détecte Qt/compositeur/protocoles ; appliquer `QT_IM_MODULES=\"wayland;fcitx\"` seulement dans la combinaison documentée, jamais une variable globale unique.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "guide Fcitx 5",
+          "url": "https://fcitx-im.org/wiki/Using_Fcitx_5_on_Wayland"
+        },
+        {
+          "title": "Arch Fcitx5",
+          "url": "https://wiki.archlinux.org/title/Fcitx5"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 82,
+      "risk": "Le popup IME dépend de text-input/input-method : KWin supporte text-input v2/v3 et lance Fcitx via le clavier virtuel ; GNOME ne supporte pas le protocole input-method requis par le popup natif et utilise Kimpanel. La formulation « hors GNOME/KWin » était donc fausse.",
+      "mitigation": "Matrice par compositeur ; sous Plasma, laisser KWin lancer Fcitx ; sous GNOME, Kimpanel ; ailleurs tester le frontend Wayland avant d’accepter la limite.",
+      "documentary_status": "Confirmé (corrigé)",
+      "sources": [
+        {
+          "title": "Fcitx/Wayland",
+          "url": "https://fcitx-im.org/wiki/Using_Fcitx_5_on_Wayland"
+        },
+        {
+          "title": "KWin/Fcitx",
+          "url": "https://www.csslayer.info/wordpress/linux/use-plasma-5-24-to-type-in-alacritty-or-any-other-text-input-v3-client-with-fcitx-5-on-wayland/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 83,
+      "risk": "Sans data-control, wl-clipboard peut créer une petite surface transparente pour recevoir le focus ; des flashs ou blocages ont été rapportés.",
+      "mitigation": "Rapport via API native/data-control ; fallback wl-copy avec timeout et sans surface persistante.",
+      "documentary_status": "Confirmé (cas)",
+      "sources": [
+        {
+          "title": "manuel wl-clipboard",
+          "url": "https://man.archlinux.org/man/wl-clipboard.1.en"
+        },
+        {
+          "title": "issue #149",
+          "url": "https://github.com/bugaevc/wl-clipboard/issues/149"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 84,
+      "risk": "Le presse-papiers Wayland appartient à la source : son contenu peut disparaître quand elle ferme, sauf persistence par un client data-control.",
+      "mitigation": "wl-clip-persist recommandé si `ext-data-control-v1` ou `wlr-data-control-unstable-v1` est disponible ; fallback documenté sinon.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "wl-clip-persist",
+          "url": "https://github.com/Linus789/wl-clip-persist"
+        },
+        {
+          "title": "Hyprland clipboard",
+          "url": "https://wiki.hypr.land/Useful-Utilities/Clipboard-Managers/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 85,
+      "risk": "Un `wl-paste` peut rester en attente dans certains états de presse-papiers vide, notamment dans un cas KDE documenté.",
+      "mitigation": "Jamais de wl-paste bloquant dans les scripts : timeout, sélection du MIME et état vide géré.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "KDE #500927",
+          "url": "https://bugs.kde.org/show_bug.cgi?id=500927"
+        },
+        {
+          "title": "wl-clipboard",
+          "url": "https://man.archlinux.org/man/wl-clipboard.1.en"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 86,
+      "risk": "KDE #500927 décrit un historique réduit dans un environnement précis, avec notamment des paquets `-git` mélangés ; ce n’est pas une limitation universelle de Klipper.",
+      "mitigation": "Pas de dépendance obligatoire à Klipper ; ne pas contourner un bug KDE supposé sans vérifier versions et mélange de paquets.",
+      "documentary_status": "Partiellement confirmé (contexte)",
+      "sources": [
+        {
+          "title": "KDE #500927",
+          "url": "https://bugs.kde.org/show_bug.cgi?id=500927"
+        },
+        {
+          "title": "#466041",
+          "url": "https://bugs.kde.org/show_bug.cgi?id=466041"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 30,
+      "risk": "KDE 519046 documente un crash d’applet notifications dans une version/contexte précis ; il ne suffit pas à conclure que toutes les notifications Plasma 6.6 sont défaillantes.",
+      "mitigation": "L’île garde son NotificationServer propre ; restaurer l’applet KDE au stop ; suivre le statut du bug.",
+      "documentary_status": "Confirmé (cas)",
+      "sources": [
+        {
+          "title": "KDE #519046",
+          "url": "https://bugs.kde.org/show_bug.cgi?id=519046"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 87,
+      "risk": "Des panneaux autohide peuvent ne plus réapparaître après des changements Screen Edges dans des cas Plasma 6 rapportés.",
+      "mitigation": "Sauvegarder puis restaurer l’état exact du panneau, y compris autohide ; ne jamais forcer systématiquement `none`.",
+      "documentary_status": "Confirmé (cas)",
+      "sources": [
+        {
+          "title": "discussion KDE",
+          "url": "https://discuss.kde.org/t/plasma-6-panel-unhide-not-reliable/14843"
+        },
+        {
+          "title": "scripting",
+          "url": "https://develop.kde.org/docs/plasma/scripting/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 88,
+      "risk": "Des panneaux qui disparaissent ou changent après veille/reboot ont été rapportés ; `evaluateScript` n’est pas une réparation magique.",
+      "mitigation": "Restaurer géométrie, visibilité et configuration depuis le snapshot, puis vérifier l’état ; refresh seulement si nécessaire.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "KDE #356727",
+          "url": "https://bugs.kde.org/show_bug.cgi?id=356727"
+        },
+        {
+          "title": "cas veille",
+          "url": "https://discuss.kde.org/t/panel-disappears-when-the-monitor-wakes-up-from-sleep-off-state/25298"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 89,
+      "risk": "Le flicker autohide KDE 376065 est un cas historique ; la cause « arrondi d’animation » n’est pas confirmée.",
+      "mitigation": "Conserver et restaurer le mode initial ; si le bug est présent, proposer de désactiver autohide avec accord, sans modifier le défaut utilisateur.",
+      "documentary_status": "Partiellement confirmé (historique)",
+      "sources": [
+        {
+          "title": "KDE #376065",
+          "url": "https://bugs.kde.org/show_bug.cgi?id=376065"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 90,
+      "risk": "KDE 351175 documente une limitation autohide multi-écran ancienne/contextuelle, à retester sur la cible Plasma actuelle.",
+      "mitigation": "Tester chaque bord et chaque écran ; documenter le layout affecté, sans interdire autohide partout.",
+      "documentary_status": "Partiellement confirmé (historique)",
+      "sources": [
+        {
+          "title": "KDE #351175",
+          "url": "https://bugs.kde.org/show_bug.cgi?id=351175"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 91,
+      "risk": "Une différence précise de `panels()` entre Plasma 5 et 6 n’a pas été confirmée dans la forme originale ; l’API et les objets disponibles doivent être détectés.",
+      "mitigation": "Wrapper par capacités et introspection, version Plasma utilisée seulement comme information complémentaire.",
+      "documentary_status": "Non confirmé",
+      "sources": [
+        {
+          "title": "Desktop Scripting",
+          "url": "https://develop.kde.org/docs/plasma/scripting/"
+        },
+        {
+          "title": "KWin API",
+          "url": "https://develop.kde.org/docs/plasma/kwin/api/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 92,
+      "risk": "Doublon de #30 : régressions notifications liées à des rapports précis, pas justification d’ignorer toutes les corrections KDE ultérieures.",
+      "mitigation": "NotificationServer propre ; suivre #30 et tester la restauration de l’applet KDE.",
+      "documentary_status": "Partiellement confirmé (doublon)",
+      "sources": [
+        {
+          "title": "KDE #519046",
+          "url": "https://bugs.kde.org/show_bug.cgi?id=519046"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 31,
+      "risk": "Sous Wayland, remote input dépend des protocoles/portails et du consentement ; le clipboard KDE Connect dépend aussi de data-control et de l’environnement. « Clipboard cassé » est trop absolu.",
+      "mitigation": "Détecter séparément remote input et clipboard ; n’afficher que les fonctions réellement disponibles, avec diagnostic du portail/protocole.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "kde-fake-input",
+          "url": "https://wayland.app/protocols/kde-fake-input"
+        },
+        {
+          "title": "KDE Connect",
+          "url": "https://userbase.kde.org/KDEConnect"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 32,
+      "risk": "KDE Connect utilise la plage TCP/UDP 1714–1764 ; un pare-feu bloquant peut empêcher découverte ou transferts, parfois sans explication visible.",
+      "mitigation": "Check firewall dans doctor et test de pairage ; ne pas ouvrir les ports automatiquement.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "KDE Connect",
+          "url": "https://userbase.kde.org/KDEConnect"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 93,
+      "risk": "Le flicker XWayland historique est lié à l’absence d’explicit sync ; le trio driver ≥555, Xwayland ≥24.1 et wayland-protocols ≥1.34 apporte la base nécessaire, sans garantir tous les cas.",
+      "mitigation": "Doctor vérifie versions et support linux-drm-syncobj ; test visuel XWayland avant de conclure.",
+      "documentary_status": "Confirmé (avec réserve)",
+      "sources": [
+        {
+          "title": "Hyprland/NVIDIA",
+          "url": "https://wiki.hypr.land/Nvidia/"
+        },
+        {
+          "title": "explicit sync",
+          "url": "https://zamundaaa.github.io/wayland/2024/04/05/explicit-sync.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 94,
+      "risk": "Des flickers Electron/Obsidian sont documentés sur NVIDIA ; Electron 35/Chromium 134 ajoute `WaylandLinuxDrmSyncobj`, à activer manuellement selon le wiki Hyprland. Cela ne concerne pas automatiquement Qt natif.",
+      "mitigation": "Proposer le feature flag seulement aux applications Electron concernées ; test par app, aucun flag global aveugle.",
+      "documentary_status": "Confirmé (applications)",
+      "sources": [
+        {
+          "title": "Hyprland/NVIDIA",
+          "url": "https://wiki.hypr.land/Nvidia/"
+        },
+        {
+          "title": "cas NVIDIA",
+          "url": "https://forums.developer.nvidia.com/t/opengl-xwayland-insane-flickering/283087"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 95,
+      "risk": "Certaines variables NVIDIA legacy sont obsolètes ou contre-productives ; `WLR_NO_HARDWARE_CURSORS` est déprécié au profit de `cursor:no_hardware_cursors` selon la configuration Hyprland.",
+      "mitigation": "Installateur ne pose pas les variables legacy ; doctor propose uniquement les options encore documentées pour la version détectée.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "NVIDIA actuel",
+          "url": "https://wiki.hypr.land/Nvidia/"
+        },
+        {
+          "title": "ancienne référence",
+          "url": "https://wiki.hyprland.org/0.48.0/Nvidia/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 96,
+      "risk": "« Drivers <535 : sync impropre » est trop vague ; les capacités dépendent du driver, d’Xwayland, des protocoles et du compositeur, pas d’un seul seuil.",
+      "mitigation": "Doctor détecte les capacités et ne garantit jamais 60 fps ; afficher la combinaison réellement testée.",
+      "documentary_status": "Non confirmé (seuil)",
+      "sources": [
+        {
+          "title": "explicit sync",
+          "url": "https://zamundaaa.github.io/wayland/2024/04/05/explicit-sync.html"
+        },
+        {
+          "title": "NVIDIA",
+          "url": "https://wiki.hypr.land/Nvidia/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 8,
+      "risk": "L’ordre de sortie des outputs peut changer après hotplug/veille ; les index ne sont donc pas des identifiants stables.",
+      "mitigation": "Mapping zones↔surfaces par nom/identifiant d’écran et re-resolution après hotplug, jamais par index.",
+      "documentary_status": "Prévention confirmée",
+      "sources": [
+        {
+          "title": "KWin outputs",
+          "url": "https://develop.kde.org/docs/plasma/kwin/api/"
+        },
+        {
+          "title": "Hyprland moniteurs",
+          "url": "https://wiki.hypr.land/Configuring/Basics/Monitors/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 38,
+      "risk": "Les paquets `-git` ne suivent pas la même logique de version que les paquets binaires ; `checkupdates` et les helpers AUR peuvent exiger des bases synchronisées et produire des compteurs différents.",
+      "mitigation": "Compteur AUR traite les `-git` à part, avec helper configurable et bases cohérentes ; pas de `pacman -Sy` isolé.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "checkupdates",
+          "url": "https://man.archlinux.org/man/checkupdates.8.en"
+        },
+        {
+          "title": "AUR",
+          "url": "https://wiki.archlinux.org/title/Arch_User_Repository"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 39,
+      "risk": "AppImage ne définit pas un mécanisme universel de mise à jour ; les requêtes Flatpak peuvent être lentes selon dépôts/réseau.",
+      "mitigation": "Compteur asynchrone avec timeout ; AppImage = « non vérifiable » sauf metadata de mise à jour réellement fournie.",
+      "documentary_status": "Prévention confirmée",
+      "sources": [
+        {
+          "title": "AppImage",
+          "url": "https://docs.appimage.org/packaging-guide/optional/updates.html"
+        },
+        {
+          "title": "Flatpak",
+          "url": "https://docs.flatpak.org/en/latest/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 40,
+      "risk": "Des paquets AUR malveillants ont été publiés ; l’AUR est une source communautaire dont le PKGBUILD doit être inspecté.",
+      "mitigation": "Jamais d’install auto AUR/plugins/mods sans confirmation, affichage de la source et du diff ; signatures/hashes quand disponibles.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "AUR — règles et prudence",
+          "url": "https://wiki.archlinux.org/title/Arch_User_Repository"
+        },
+        {
+          "title": "exemple 2025",
+          "url": "https://www.bleepingcomputer.com/news/security/malicious-arch-linux-aur-packages-found-installing-chaos-rat-malware/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 41,
+      "risk": "Une extrapolation MPRIS fondée sur l’horloge doit être invalidée après suspend/reprise, sinon elle peut avancer de toute la durée de veille.",
+      "mitigation": "Resync forcé au signal de réveil système et sur événement `Seeked`/changement de position non linéaire.",
+      "documentary_status": "Prévention (logique)",
+      "sources": [
+        {
+          "title": "MPRIS Position/Seeked",
+          "url": "https://specifications.freedesktop.org/mpris/latest/Player_Interface.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 97,
+      "risk": "Un OOM killer peut sélectionner le shell comme tout autre processus utilisateur ; une protection trop forte peut seulement déplacer le problème.",
+      "mitigation": "`OOMScoreAdjust` protecteur modéré sur Islansia/watchdog, plafonds mémoire et surveillance ; ne jamais rendre le système insensible à une vraie fuite.",
+      "documentary_status": "Prévention confirmée",
+      "sources": [
+        {
+          "title": "systemd OOMScoreAdjust",
+          "url": "https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#OOMScoreAdjust="
+        },
+        {
+          "title": "earlyoom",
+          "url": "https://github.com/rfjakob/earlyoom"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 98,
+      "risk": "Les mises à niveau partielles ne sont pas supportées par Arch : synchroniser les bases sans mettre à niveau peut produire des bibliothèques incompatibles.",
+      "mitigation": "Jamais `pacman -Sy` sans `-u` dans le script ; utiliser `pacman -Syu` selon le flux prévu.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "Arch — partial upgrades",
+          "url": "https://wiki.archlinux.org/title/System_maintenance#Partial_upgrades_are_unsupported"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 99,
+      "risk": "Une ancienne FAQ Hyprland signalait paru pour certaines mises à jour `-git` ; cela ne justifie plus une recommandation universelle de yay.",
+      "mitigation": "Helper AUR configurable ; tester la résolution `-git` du helper choisi au lieu d’imposer yay.",
+      "documentary_status": "Obsolète / contextuel",
+      "sources": [
+        {
+          "title": "ancienne FAQ",
+          "url": "https://wiki.hyprland.org/0.41.0/FAQ/"
+        },
+        {
+          "title": "AUR helpers",
+          "url": "https://wiki.archlinux.org/title/AUR_helpers"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 100,
+      "risk": "Un module DKMS peut manquer pour le noyau nouvellement installé si sa reconstruction échoue ; la simple présence du paquet ne suffit pas.",
+      "mitigation": "`update` vérifie `dkms status`, les modules du noyau cible et le résultat des hooks avant de proposer le reboot.",
+      "documentary_status": "Prévention confirmée",
+      "sources": [
+        {
+          "title": "Arch DKMS",
+          "url": "https://wiki.archlinux.org/title/Dynamic_Kernel_Module_Support"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 101,
+      "risk": "Entrée sans description de bug dans le document original ; seule la stratégie de secours était fournie.",
+      "mitigation": "Stratégie de secours : fallback N1 (marea figée si aucune configuration préexistante, sinon restauration config/panneaux) → générations atomiques → snapshots BTRFS/snapper (restauration **manuelle par l'utilisateur**, documentée dans RESTORE.md — jamais automatisée)",
+      "documentary_status": "Non décrit",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 102,
+      "risk": "Un conflit de nom D-Bus ne concerne que des clients partageant le même bus ; deux sessions TTY ont souvent des bus distincts, donc la désactivation systématique est trop large.",
+      "mitigation": "Tenter l’enregistrement et détecter un propriétaire existant sur le même bus ; ne se désactiver qu’en conflit réel.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "D-Bus names",
+          "url": "https://dbus.freedesktop.org/doc/dbus-specification.html#message-protocol-names"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 103,
+      "risk": "Les médias/paroles peuvent divulguer de l’information si la scène de lock les affiche ; ext-session-lock protège l’affichage mais ne choisit pas quelles données Islansia montre.",
+      "mitigation": "Masquage forcé des médias/paroles sur session-lock ; lock natif `kind: lock` pleamar ou `WlSessionLock` en plan B ; waylock seulement en fallback.",
+      "documentary_status": "Prévention confirmée",
+      "sources": [
+        {
+          "title": "ext-session-lock",
+          "url": "https://wayland.app/protocols/ext-session-lock-v1"
+        },
+        {
+          "title": "pleamar",
+          "url": "https://github.com/k4ditano/pleamar"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 104,
+      "risk": "À refresh rate élevé, des publications/callbacks à chaque frame peuvent multiplier la charge CPU si le Color Engine suit aveuglément l’écran.",
+      "mitigation": "Color Engine publie à 60 Hz max même sur 240 Hz ; le renderer reste libre d’interpoler sans recalculer les tokens.",
+      "documentary_status": "Prévention (performance)",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 105,
+      "risk": "Des caches de paroles/covers sans quota peuvent croître indéfiniment ; ce n’est pas un bug externe mais une exigence de conception.",
+      "mitigation": "LRU avec quota global de 500 Mo, TTL des échecs réseau et purge mesurée.",
+      "documentary_status": "Prévention (conception)",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 3,
+      "risk": "La teinte du blur dépend du contenu réellement derrière la surface ; les cas de différence entre workspaces restent à reproduire sur le pin.",
+      "mitigation": "Test visuel avec plusieurs fonds ; fallback = opacité silence plus haute, sans prétendre à une teinte identique sur tous les compositeurs.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "layer-rules",
+          "url": "https://wiki.hypr.land/configuring/core/rules/layer-rules/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 34,
+      "risk": "LRCLIB documente les limites de débit et les réponses 429 avec `Retry-After` ; l’API peut évoluer, mais « beta + breaking changes » doit être suivi par version plutôt que supposé.",
+      "mitigation": "Cache + User-Agent identifiant, quotas, respect de 429/`Retry-After`, TTL des échecs et repli gracieux.",
+      "documentary_status": "Confirmé (rate limit)",
+      "sources": [
+        {
+          "title": "LRCLIB",
+          "url": "https://lrclib.net/docs"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 35,
+      "risk": "Les métadonnées peuvent sélectionner un remix/live/radio edit différent ; aucune tolérance de durée ne garantit la bonne version.",
+      "mitigation": "Score artiste/titre/album/durée, tolérance ±3 s comme indice seulement + bouton « mauvaises paroles ».",
+      "documentary_status": "Prévention confirmée",
+      "sources": [
+        {
+          "title": "recherche LRCLIB",
+          "url": "https://lrclib.net/docs"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 37,
+      "risk": "Hors ligne, LRCLIB et les covers distantes sont indisponibles ; les requêtes doivent échouer sans bloquer le lecteur.",
+      "mitigation": "Mode dégradé élégant (titre + cache), pas de cadres vides ; timeouts et cache des échecs avec TTL.",
+      "documentary_status": "Prévention confirmée",
+      "sources": [
+        {
+          "title": "LRCLIB",
+          "url": "https://lrclib.net/docs"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 106,
+      "risk": "Les limitations pleamar ont évolué : `kind: lock` utilise désormais ext-session-lock et `thumbnails` fournit des fenêtres via ext-image-copy-capture ; restent notamment IME, écran entier live dans la scène et copies de listes dynamiques de type Loader.",
+      "mitigation": "Lock natif pleamar ; miniatures natives avec fallback icône selon capacités ; IME = limite acceptée ; pas de pont Rust pour session-lock/thumbnails par défaut.",
+      "documentary_status": "Obsolète / partiellement corrigé",
+      "sources": [
+        {
+          "title": "ce qui manque",
+          "url": "https://github.com/k4ditano/pleamar/blob/main/docs/07-whats-missing.md"
+        },
+        {
+          "title": "limitations",
+          "url": "https://github.com/k4ditano/pleamar/blob/main/docs/08-limitations.md"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 107,
+      "risk": "wgpu #6320 documente un échec de création de surface Vulkan/Wayland dans un contexte donné ; à retester avec le runtime et les drivers actuels.",
+      "mitigation": "Doctor teste le premier frame sur GPU réel ; backend alternatif si effectivement supporté par le binaire pleamar ; roue de secours si échec.",
+      "documentary_status": "Partiellement confirmé (cas)",
+      "sources": [
+        {
+          "title": "wgpu #6320",
+          "url": "https://github.com/gfx-rs/wgpu/issues/6320"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 108,
+      "risk": "wgpu #5505 documente un problème `EGL BadDisplay`/display dans un contexte donné ; ce n’est pas une panne de tous les couples Wayland/EGL.",
+      "mitigation": "Doctor détecte driver/backend et capture les logs ; variable de backend seulement si exposée par la version pleamar épinglée.",
+      "documentary_status": "Partiellement confirmé (cas)",
+      "sources": [
+        {
+          "title": "wgpu #5505",
+          "url": "https://github.com/gfx-rs/wgpu/issues/5505"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 109,
+      "risk": "Luau seul ne constitue pas un budget CPU/RAM. pleamar interrompt un handler après deux secondes, mais un plugin qui se bloque en permanence peut recommencer et consommer un cœur par intermittence ; les permissions restent grossières.",
+      "mitigation": "Réutiliser le timeout natif, désactiver après échecs répétés et surveiller la mémoire du processus ; budgets par VM à demander/valider amont avant de les promettre.",
+      "documentary_status": "Confirmé (corrigé)",
+      "sources": [
+        {
+          "title": "limitations plugins",
+          "url": "https://github.com/k4ditano/pleamar/blob/main/docs/08-limitations.md"
+        },
+        {
+          "title": "Luau sandbox",
+          "url": "https://luau.org/sandbox"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 110,
+      "risk": "Un plugin pleamar possède VM/frontière et thread/mailbox propres : sa boucle ne doit pas geler le renderer, mais elle peut consommer du CPU et la logique principale peut aussi contenir des boucles.",
+      "mitigation": "Appels async sans attente du renderer ; désactivation après timeouts répétés ; CI et watchdog mesurent aussi la logique Luau Islansia.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "threads et plugins",
+          "url": "https://github.com/k4ditano/pleamar"
+        },
+        {
+          "title": "limitations",
+          "url": "https://github.com/k4ditano/pleamar/blob/main/docs/08-limitations.md"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 111,
+      "risk": "Projet jeune et API mouvante : risque de maintenance, pas bug logiciel. Copier seulement le binaire ne fige pas ses bibliothèques partagées.",
+      "mitigation": "Épingler version/commit et ensemble runtime testé ; générations atomiques, tests de linkage et de premier frame avant bascule ; roue de secours séparée.",
+      "documentary_status": "Prévention (maintenance)",
+      "sources": [
+        {
+          "title": "projet et releases",
+          "url": "https://github.com/k4ditano/pleamar"
+        },
+        {
+          "title": "bibliothèques partagées",
+          "url": "https://www.debian.org/doc/debian-policy/ch-sharedlibs.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 112,
+      "risk": "La validation du langage et le LSP réduisent les erreurs de scène, mais ne prouvent ni la logique Luau, ni les permissions, ni le rendu sur chaque GPU.",
+      "mitigation": "Fallback-on-error conservé ; CI valide `.plm`/`.luau`, tests visuels et runtime avant release.",
+      "documentary_status": "Prévention (validation)",
+      "sources": [
+        {
+          "title": "langage et LSP",
+          "url": "https://github.com/k4ditano/pleamar"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 113,
+      "risk": "hypredging publie une matrice explicite : Hyprland 0.57.0 commit `0aa6745f` avec v0.7.0 ; 0.56.2 commit `efb50993` avec v0.6.4 legacy. Le pin Islansia `23118f9` ne correspond pas au couple legacy annoncé.",
+      "mitigation": "Optionnel ; choisir un couple version/commit/plugin exactement supporté, ou ne pas l’installer ; doctor refuse toute combinaison inconnue.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "matrice hypredging",
+          "url": "https://github.com/mscharstrom/hypredging"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 114,
+      "risk": "skwd-wall fournit des bridges Matugen/Wallust/Pywal/Caelestia/end-4 ; les laisser actifs créerait deux autorités de couleurs.",
+      "mitigation": "Bridges skwd-wall désactivés à l’installation ; doctor vérifie qu’aucun bridge concurrent n’est actif.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "skwd-wall",
+          "url": "https://github.com/liixini/skwd-wall"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 115,
+      "risk": "skwd-wall v2 est en bêta ; la compatibilité Wallpaper Engine reste WIP et GNOME/Cinnamon ne sont pas supportés actuellement.",
+      "mitigation": "Documenté ; fallback scènes → vidéo si une scène WPE échoue ; n’afficher la fonction que sur les cibles supportées.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "support et limites skwd-wall",
+          "url": "https://github.com/liixini/skwd-wall"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 116,
+      "risk": "Le document original attribue tacit une licence GPL-3.0 ; la règle de non-copie est prudente, mais dépôt et licence doivent être revérifiés avant toute réutilisation.",
+      "mitigation": "Référence/lecture uniquement ; vérifier licence et notices de chaque source avant copie, sans déduire une incompatibilité absolue d’une simple lecture.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "dépôt à contrôler",
+          "url": "https://github.com/ciscobugger/tacit"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 117,
+      "risk": "confined-floats documente les offsets positifs vers l’intérieur et négatifs autorisant le dépassement ; l’interférence exacte avec hypredging est une déduction d’intégration à tester.",
+      "mitigation": "Sur les bords où hypredging est actif : offset ≤ 0 ; test de drag réel et doctor de cohérence des deux règles.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "offsets confined-floats",
+          "url": "https://github.com/mennemann/hyprland-confined-floats"
+        },
+        {
+          "title": "hypredging",
+          "url": "https://github.com/mscharstrom/hypredging"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 118,
+      "risk": "Charger deux plugins C++ augmente la surface d’ABI et toute faute native peut affecter le compositeur ; ce n’est pas un crash observé systématique de ce couple.",
+      "mitigation": "Optionnels uniquement ; matrice version/commit et CI ; désactivation avant le lancement si la combinaison est inconnue.",
+      "documentary_status": "Prévention confirmée",
+      "sources": [
+        {
+          "title": "hypredging",
+          "url": "https://github.com/mscharstrom/hypredging"
+        },
+        {
+          "title": "confined-floats",
+          "url": "https://github.com/mennemann/hyprland-confined-floats"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 119,
+      "risk": "Le cas COPR/NEVR inchangé/F44/Qt 6.11 est affirmé dans le document original, mais sa source primaire n’a pas été retrouvée ; il ne doit pas être présenté comme fait vérifié.",
+      "mitigation": "Reconstruire contre la Qt cible, vérifier buildtime/linkage et premier frame ; greeter indépendant du shell ; rollback de génération. Conserver le cas comme « à sourcer ».",
+      "documentary_status": "Non confirmé",
+      "sources": [
+        {
+          "title": "règle ABI générale",
+          "url": "https://www.debian.org/doc/debian-policy/ch-sharedlibs.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 120,
+      "risk": "La disponibilité Hyprland/Qt sur Fedora et l’état des COPR changent avec les versions ; le conflit F43 et la recommandation COPR ne doivent pas être figés comme vérités permanentes.",
+      "mitigation": "Doctor détecte la source du paquet, les versions Qt et le linkage ; n’utiliser un COPR qu’après vérification au moment de l’installation, avec chemin de secours hors greeter.",
+      "documentary_status": "Partiellement confirmé (à dater)",
+      "sources": [
+        {
+          "title": "paquets Fedora à contrôler",
+          "url": "https://packages.fedoraproject.org/"
+        },
+        {
+          "title": "COPR",
+          "url": "https://copr.fedorainfracloud.org/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 121,
+      "risk": "skwd-wall #95 : crash Quickshell à l’ouverture sur NixOS ; le rapport soupçonne l’environnement/wrapper skwd et indique que `shell.qml` direct fonctionne.",
+      "mitigation": "skwd-wall toujours en processus séparé ; plan B : tester le wrapper et le couple Qt, sans accuser Quickshell seul.",
+      "documentary_status": "Confirmé (cas)",
+      "sources": [
+        {
+          "title": "skwd-wall #95",
+          "url": "https://github.com/liixini/skwd-wall/issues/95"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 122,
+      "risk": "skwd-wall #103 documente linux-wallpaperengine sur la mauvaise layer au-dessus de Waybar ; #75 décrit surtout l’état de développement KDE/multi-écran, pas une preuve de détection d’écrans toujours fautive.",
+      "mitigation": "Layers testées avec la barre ; mapping écrans par nom ; KDE bridge suivi selon maturité, sans généraliser #75.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "layer #103",
+          "url": "https://github.com/liixini/skwd-wall/issues/103"
+        },
+        {
+          "title": "KDE #75",
+          "url": "https://github.com/liixini/skwd-wall/issues/75"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 123,
+      "risk": "Les plugins hyprpm doivent être reconstruits contre les headers/API du Hyprland cible ; les permissions Lua et paquets de développement dépendent de la version/distribution.",
+      "mitigation": "Recompilation contrôlée à chaque update ; permission `hl.permission` seulement selon la syntaxe de la version ; doctor vérifie headers et succès du build.",
+      "documentary_status": "Partiellement confirmé",
+      "sources": [
+        {
+          "title": "hypredging/install",
+          "url": "https://github.com/mscharstrom/hypredging"
+        },
+        {
+          "title": "Hyprland releases",
+          "url": "https://github.com/hyprwm/Hyprland/releases"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 124,
+      "risk": "Les bugs iced cités (« centrage », « dlopen libwayland ») n’ont pas de numéro d’issue ni de version dans le document original ; ils restent à sourcer.",
+      "mitigation": "App Paramètres testée sur Hyprland + KWin ; consigner versions iced/winit et rapports reproductibles avant toute mitigation spécifique.",
+      "documentary_status": "Non confirmé",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 125,
+      "risk": "Heroic #5123 documente un cas de rendu logiciel lié à des runtimes Flatpak non actualisés ; Cartridges est disponible en Flatpak mais pas limité à ce format.",
+      "mitigation": "Proposer `flatpak update` dans le flux global avec confirmation ; doctor vérifie runtimes GL et renderer réel, sans mise à jour forcée.",
+      "documentary_status": "Confirmé (cas)",
+      "sources": [
+        {
+          "title": "Heroic #5123",
+          "url": "https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher/issues/5123"
+        },
+        {
+          "title": "Cartridges",
+          "url": "https://github.com/kra-mo/cartridges"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 126,
+      "risk": "NyarchAssistant #110 documente un crash Flatpak ; l’AUR a aussi enregistré un téléchargement 404 puis un correctif annoncé. Cela ne prouve pas que toute installation AUR reste cassée.",
+      "mitigation": "Widget en processus séparé ; tester Flatpak/AUR au moment de l’installation ; absent = widget grisé avec explication.",
+      "documentary_status": "Confirmé (historique)",
+      "sources": [
+        {
+          "title": "NyarchAssistant #110",
+          "url": "https://github.com/NyarchLinux/NyarchAssistant/issues/110"
+        },
+        {
+          "title": "suivi AUR",
+          "url": "https://aur.archlinux.org/packages/nyarchassistant-git"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 9,
+      "risk": "Entrée absente du document original ; aucun bug ne peut lui être attribué rétroactivement.",
+      "mitigation": "Aucune mitigation spécifique à inventer.",
+      "documentary_status": "Absent",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 76,
+      "risk": "Entrée absente du document original ; aucun bug ne peut lui être attribué rétroactivement.",
+      "mitigation": "Aucune mitigation spécifique à inventer.",
+      "documentary_status": "Absent",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 127,
+      "risk": "pleamar : pas de `Loader`/`LazyLoader` natif ; les éléments sont expandus au chargement de la scène.",
+      "mitigation": "« Widget désactivé = code jamais chargé » signifie non instancié lors de la composition/génération ; lazy-loading natif non promis.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "parity/Loader",
+          "url": "https://github.com/k4ditano/pleamar/blob/main/docs/07-whats-missing.md"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 128,
+      "risk": "pleamar : le service de fichiers structurés lit nativement JSON, pas TOML ni INI.",
+      "mitigation": "Les thèmes/manifests TOML sont parsés par le service/app Rust puis exposés en JSON/API à la scène.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "limitations fichiers",
+          "url": "https://github.com/k4ditano/pleamar/blob/main/docs/08-limitations.md"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 129,
+      "risk": "pleamar : le hot reload vérifie les timestamps quatre fois par seconde ; le présenter comme un watcher inotify natif est inexact.",
+      "mitigation": "Distinguer watcher de configuration Islansia et rechargement interne pleamar ; mesurer la latence au lieu de promettre inotify.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "limitations watcher",
+          "url": "https://github.com/k4ditano/pleamar/blob/main/docs/08-limitations.md"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 130,
+      "risk": "pleamar : approbation de plugin « tout ou rien » via `pleamar --approve` ; permissions par nom de commande sans limites fines d’arguments/chemins.",
+      "mitigation": "UI Islansia explicite sur ce niveau de confiance ; ne pas annoncer de permissions fines tant que le runtime ne les fournit pas.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "limitations permissions",
+          "url": "https://github.com/k4ditano/pleamar/blob/main/docs/08-limitations.md"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 131,
+      "risk": "pleamar : les cubiques écrites directement dans `path` ne sont pas encore supportées ; les cubiques SVG sont converties en quadratiques.",
+      "mitigation": "SDF/path avec primitives et courbes quadratiques disponibles ; pas de cubiques directes non validées.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "limitations paths",
+          "url": "https://github.com/k4ditano/pleamar/blob/main/docs/08-limitations.md"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 132,
+      "risk": "denial : capture ext-image-copy-capture et wlr-screencopy disponible, mais pas de layer-shell publié actuellement ; une île externe ancrée ne peut donc pas être complète.",
+      "mitigation": "Cible denial expérimentale/dégradée : fonctionnalités internes seulement ou shell externe bloqué ; réévaluer quand layer-shell existe.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "architecture denial",
+          "url": "https://github.com/denialwm/denial/blob/main/docs/architecture.md"
+        },
+        {
+          "title": "capture denial",
+          "url": "https://github.com/denialwm/denial/blob/main/docs/SCREEN_CAPTURE.md"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 133,
+      "risk": "Cartridges indique que le projet n’est plus activement maintenu et déconseille le code de `main` ; la branche `rewrite` est incomplète.",
+      "mitigation": "Dépendance jeux optionnelle et remplaçable ; ne pas copier `main`, ne pas installer automatiquement ; prévoir une source de bibliothèque alternative validée.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "état Cartridges",
+          "url": "https://github.com/kra-mo/cartridges"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 134,
+      "risk": "Les « 81 Mo / 175 ms » de pleamar sont des mesures d’une scène de référence sur une machine donnée, pas une garantie pour Islansia.",
+      "mitigation": "Publier les mesures Islansia avec scène, matériel et méthode ; aucun budget de performance déduit du benchmark amont.",
+      "documentary_status": "Confirmé (contexte benchmark)",
+      "sources": [
+        {
+          "title": "méthode et mesures pleamar",
+          "url": "https://github.com/k4ditano/pleamar"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 135,
+      "risk": "Plan B : le cas Qt 6.12/Omarchy distingue la reconstruction Quickshell et une collision du singleton `Color` dans un shell downstream ; ce n’est pas un bug universel de tout QML.",
+      "mitigation": "Après MAJ Qt : reconstruire, puis compiler/charger les singletons Islansia ; renommer toute collision démontrée et tester le hot-reload.",
+      "documentary_status": "Partiellement confirmé (downstream)",
+      "sources": [
+        {
+          "title": "Omarchy #14469",
+          "url": "https://github.com/omacom/omarchy/issues/14469"
+        },
+        {
+          "title": "changelog Qt 6.12",
+          "url": "https://quickshell.org/changelog/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 136,
+      "risk": "Une bulle détachée peut recouvrir une barre, un panneau ou la zone de notification si sa géométrie ignore les surfaces réservées.",
+      "mitigation": "Mode `auto` : lire les zones utilisables de l’adaptateur, appliquer `safe-area`, puis tester les quatre bords et les panneaux natifs ; repli sur une marge conservatrice.",
+      "documentary_status": "Prévention liée au nouveau paramètre",
+      "sources": [
+        {
+          "title": "wlr-layer-shell — exclusive zone",
+          "url": "https://wayland.app/protocols/wlr-layer-shell-unstable-v1"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 137,
+      "risk": "Une bulle « collée » au bord ne doit pas créer une zone exclusive permanente qui décale toutes les fenêtres.",
+      "mitigation": "`exclusive_zone = 0` pour une île overlay par défaut ; zone exclusive seulement pour un mode docké explicitement choisi et testé.",
+      "documentary_status": "Prévention",
+      "sources": [
+        {
+          "title": "wlr-layer-shell",
+          "url": "https://wayland.app/protocols/wlr-layer-shell-unstable-v1"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 138,
+      "risk": "Après hotplug, retrait ou réordonnancement d’écrans, un nom de sortie ou une coordonnée mémorisée peut placer l’île hors écran.",
+      "mitigation": "Identifier la sortie, réévaluer la géométrie à chaque changement, replier sur l’écran principal puis sur toute sortie disponible ; ne jamais conserver seulement des pixels absolus.",
+      "documentary_status": "Prévention",
+      "sources": [
+        {
+          "title": "KScreen Display Configuration 6.8.2",
+          "url": "https://github.com/KDE/kscreen/tree/v6.8.2/kcm"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 139,
+      "risk": "Avec une échelle fractionnaire, arrondir séparément position, taille et marge produit des trous, doubles contours ou zones de clic décalées.",
+      "mitigation": "Calculer en coordonnées logiques, arrondir une seule fois à la frontière de rendu, tester 100/125/150/175/200 % et les tailles impaires.",
+      "documentary_status": "Prévention",
+      "sources": [
+        {
+          "title": "Qt High DPI",
+          "url": "https://doc.qt.io/qt-6/highdpi.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 140,
+      "risk": "Des marges négatives ou une largeur maximale supérieure à la sortie peuvent rendre la bulle inaccessible.",
+      "mitigation": "Valider et borner chaque valeur ; largeur effective ≤ largeur disponible ; bouton « Réinitialiser la géométrie » accessible au clavier et depuis le Safe Mode.",
+      "documentary_status": "Prévention",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 141,
+      "risk": "Les animations de bulle, dock et panneau peuvent continuer alors que l’utilisateur demande une réduction des animations.",
+      "mitigation": "Un jeton global `reducedMotion` coupe les mouvements non essentiels, raccourcit les fondus et désactive parallaxe, magnification et réaction audio décorative.",
+      "documentary_status": "Prévention",
+      "sources": [
+        {
+          "title": "Qt QML Behavior/animations",
+          "url": "https://doc.qt.io/qt-6/qml-qtquick-behavior.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 142,
+      "risk": "Des springs et minuteurs indépendants par widget provoquent un réveil permanent du processeur et des animations qui se contredisent.",
+      "mitigation": "Un orchestrateur d’animation par surface, arrêt des minuteurs invisibles, un seul état de transition et budgets mesurés sur le produit complet.",
+      "documentary_status": "Prévention",
+      "sources": [
+        {
+          "title": "Qt Quick performance",
+          "url": "https://doc.qt.io/qt-6/qtquick-performance.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 143,
+      "risk": "Glass, blur ou opacité faible peuvent rendre texte et focus illisibles selon le wallpaper.",
+      "mitigation": "Seuils de contraste, voile de fond adaptatif, mode opaque à contraste élevé ; ne pas considérer le blur comme une garantie de lisibilité.",
+      "documentary_status": "Prévention",
+      "sources": [
+        {
+          "title": "WCAG contrast minimum",
+          "url": "https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 144,
+      "risk": "Écrire les thèmes ou les fichiers du compositeur à chaque bande CAVA use le disque et déclenche des reloads en boucle.",
+      "mitigation": "Domaine rapide en mémoire à 60 Hz maximum ; domaine lent sur disque uniquement lors d’un changement explicite, avec debounce et transaction séparée.",
+      "documentary_status": "Prévention ; cohérent avec §15.2",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 145,
+      "risk": "Le lecteur MPRIS sélectionné peut disparaître pendant une animation, laissant un contrôle actif sur un objet mort ou sur le mauvais lecteur.",
+      "mitigation": "Réexaminer l’identité du bus avant chaque action, désactiver les contrôles pendant la transition et annuler proprement les appels en vol.",
+      "documentary_status": "Prévention",
+      "sources": [
+        {
+          "title": "MPRIS specification",
+          "url": "https://specifications.freedesktop.org/mpris-spec/latest/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 146,
+      "risk": "`SetPosition` sans le `TrackId` courant peut chercher dans une piste qui vient de changer.",
+      "mitigation": "Capturer `TrackId` et position au début du scrub ; à la validation, ne chercher que si la piste est inchangée et `CanSeek` vrai.",
+      "documentary_status": "Prévention",
+      "sources": [
+        {
+          "title": "MPRIS Player.SetPosition",
+          "url": "https://specifications.freedesktop.org/mpris-spec/latest/Player_Interface.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 147,
+      "risk": "Une réponse LRCLIB 429 ou 5xx peut déclencher une tempête de nouvelles requêtes à chaque changement de piste.",
+      "mitigation": "Backoff avec jitter, respect de `Retry-After`, annulation de la requête précédente, quota et cache d’échec à TTL.",
+      "documentary_status": "Prévention",
+      "sources": [
+        {
+          "title": "LRCLIB API",
+          "url": "https://lrclib.net/docs"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 148,
+      "risk": "Des paroles mises en cache uniquement par titre/artiste peuvent être affichées sur une autre version ou rester visibles après changement de piste.",
+      "mitigation": "Clé normalisée incluant durée et identifiant de piste lorsqu’il existe ; vider l’affichage au changement, marquer synchronisé/non synchronisé/introuvable.",
+      "documentary_status": "Prévention",
+      "sources": [
+        {
+          "title": "LRCLIB API",
+          "url": "https://lrclib.net/docs"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 149,
+      "risk": "L’historique du presse-papiers peut conserver mots de passe, jetons, données bancaires ou contenus d’un gestionnaire de secrets.",
+      "mitigation": "Historique désactivable, ignore-list, marqueurs sensibles, exclusion des types non textuels par défaut, TTL, effacement au verrouillage optionnel et action « tout effacer ».",
+      "documentary_status": "Prévention",
+      "sources": [
+        {
+          "title": "ext-data-control-v1",
+          "url": "https://wayland.app/protocols/ext-data-control-v1"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 150,
+      "risk": "Média, paroles, notifications ou aperçu du presse-papiers peuvent fuiter sur l’écran de verrouillage.",
+      "mitigation": "Verrouiller par défaut toutes les données privées ; n’autoriser que des contrôles limités et explicites, sans titres, paroles, extraits ni noms de fichiers.",
+      "documentary_status": "Prévention",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 151,
+      "risk": "Un Safe Mode qui régénère une roue de secours complète peut écraser la configuration que l’utilisateur tentait de récupérer.",
+      "mitigation": "Restaurer d’abord la dernière génération utilisateur valide ; roue de secours seulement sans configuration préexistante ; aucune suppression silencieuse.",
+      "documentary_status": "Prévention",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 152,
+      "risk": "Une génération dite atomique peut mélanger shell, services et thèmes de révisions différentes si chaque composant commit séparément.",
+      "mitigation": "Manifeste de génération commun, écriture temporaire, validation complète puis publication d’un seul pointeur ; rollback de l’ensemble.",
+      "documentary_status": "Prévention",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 153,
+      "risk": "Un watchdog trop agressif peut relancer indéfiniment shell et services, multiplier les enfants et empêcher le Safe Mode.",
+      "mitigation": "Trois crashs en 30 s → N1, backoff, nettoyage des enfants, budget de relances et journal d’état ; ne pas relancer le compositeur à la place de l’utilisateur.",
+      "documentary_status": "Prévention",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 154,
+      "risk": "Un plugin QML/JS de confiance peut bloquer la boucle UI, lire les fichiers de l’utilisateur ou exécuter des processus avec ses droits.",
+      "mitigation": "Le présenter comme code de confiance, revue/signature/source épinglée, installation explicite, isolation en processus pour les services quand possible ; ne pas revendiquer de sandbox QML.",
+      "documentary_status": "Limite confirmée du modèle choisi",
+      "sources": [
+        {
+          "title": "Quickshell",
+          "url": "https://quickshell.org/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 155,
+      "risk": "Un plugin pleamar isolé n’offre pas pour autant des permissions fines : l’approbation reste grossière et les commandes ne sont pas limitées finement par arguments/chemins.",
+      "mitigation": "Afficher les capacités réelles, conserver l’approbation explicite, journaliser les actions et ne pas présenter la VM comme une sandbox système complète.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "pleamar limitations",
+          "url": "https://github.com/k4ditano/pleamar/blob/main/docs/08-limitations.md"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 156,
+      "risk": "Deux mods qui patchaient le même composant peuvent produire une configuration valide mais un comportement incohérent après mise à jour du core.",
+      "mitigation": "Déclarer points d’extension et conflits, ordre déterministe, désactivation automatique du mod incompatible, test de chaque combinaison activée et Safe Mode sans mods.",
+      "documentary_status": "Prévention",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 157,
+      "risk": "Une mise à jour automatique de plugins peut changer leur API, leurs dépendances ou leur code sans nouveau consentement.",
+      "mitigation": "`auto_update = none` par défaut ; versions/manifestes verrouillés, changelog et diff avant mise à jour, rollback du plugin seul.",
+      "documentary_status": "Prévention",
+      "sources": [
+        {
+          "title": "Noctalia plugins — modes de mise à jour",
+          "url": "https://docs.noctalia.dev/noctalia/plugins/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 158,
+      "risk": "Écrire directement `settings.json` de denial pendant que l’application native fonctionne crée deux autorités et des mutations perdues.",
+      "mitigation": "Utiliser l’API/socket ou ouvrir denial Settings ; une seule autorité Rust, révisions et relecture après mutation.",
+      "documentary_status": "Confirmé par l’architecture amont",
+      "sources": [
+        {
+          "title": "denial architecture",
+          "url": "https://github.com/denialwm/denial/blob/main/docs/architecture.md"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 159,
+      "risk": "Une édition externe invalide de denial peut rester sur disque alors que la dernière configuration valide reste active ; relire le fichier ne prouve donc pas l’état actif.",
+      "mitigation": "Afficher séparément état actif et fichier invalide, conserver la sauvegarde et proposer réparation/retour à la dernière valeur valide.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "denial architecture",
+          "url": "https://github.com/denialwm/denial/blob/main/docs/architecture.md"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 160,
+      "risk": "Les exemples denial avec schéma 10 et le SDK avec schéma 28 ne sont pas interchangeables.",
+      "mitigation": "Épingler le commit testé, lire le schéma du code correspondant, migrer avant écriture et refuser une version future inconnue.",
+      "documentary_status": "Confirmé — divergence de documentation/version",
+      "sources": [
+        {
+          "title": "denial architecture",
+          "url": "https://github.com/denialwm/denial/blob/main/docs/architecture.md"
+        },
+        {
+          "title": "SDK ShellSettings",
+          "url": "https://github.com/denialwm/denial/blob/main/packages/denial_flutter_sdk/lib/src/settings/shell_settings.dart"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 161,
+      "risk": "Sur denial, un shell externe ancré ne peut pas être complet tant que layer-shell n’est pas publié.",
+      "mitigation": "Conserver le mode expérimental/dégradé : application ordinaire ou fonctionnalités internes ; ne pas simuler une layer surface par une fenêtre toujours au-dessus.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "denial architecture",
+          "url": "https://github.com/denialwm/denial/blob/main/docs/architecture.md"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 162,
+      "risk": "pleamar-wm annonce des limites de 16 fenêtres et 4 moniteurs ; dépasser ces bornes invalide les tests de géométrie et de workspaces.",
+      "mitigation": "Limites visibles dans la documentation et tests de capacité ; ne pas promettre de les lever par un simple réglage Islansia.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "pleamar-wm README",
+          "url": "https://github.com/k4ditano/pleamar-wm"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 163,
+      "risk": "Les fonctions tactiles et le drag hors de la scène du WM sont encore listés comme non supportés par pleamar-wm.",
+      "mitigation": "Ne pas exposer ces interactions comme disponibles ; alternatives clavier/souris et tests de régression lors d’une nouvelle version épinglée.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "pleamar-wm README",
+          "url": "https://github.com/k4ditano/pleamar-wm"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 164,
+      "risk": "Des valeurs absentes de `session.conf` peuvent être héritées de la configuration Hyprland, ce qui rend l’origine d’un réglage ambiguë.",
+      "mitigation": "Afficher « explicite / hérité / défaut », documenter la source effective et ne pas dupliquer aveuglément les valeurs héritées.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "pleamar-wm README",
+          "url": "https://github.com/k4ditano/pleamar-wm"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 165,
+      "risk": "Appliquer un Global Theme KDE avec sa disposition de bureau peut supprimer desktops, panneaux, docks et widgets existants.",
+      "mitigation": "Ne jamais appliquer le layout par défaut ; sauvegarde complète, confirmation distincte et restauration exacte si cette route est choisie.",
+      "documentary_status": "Confirmé dans l’avertissement du KCM",
+      "sources": [
+        {
+          "title": "KDE Global Theme 6.8.2",
+          "url": "https://github.com/KDE/plasma-workspace/tree/v6.8.2/kcms/lookandfeel"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 166,
+      "risk": "Une page ou un contrôle KDE peut être absent selon le paquet, le matériel, le display manager ou les extensions ; un catalogue statique ne décrit pas toutes les installations.",
+      "mitigation": "Découvrir les KCM à l’exécution, ouvrir la page native et traiter le catalogue 6.8.2 comme référence versionnée, non comme une promesse universelle.",
+      "documentary_status": "Confirmé — modularité KCM",
+      "sources": [
+        {
+          "title": "System Settings 6.8.2",
+          "url": "https://github.com/KDE/systemsettings/tree/v6.8.2"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 167,
+      "risk": "La restauration de panneaux KDE par index d’écran peut échouer après hotplug ou changement de disposition.",
+      "mitigation": "Sauvegarder identité, géométrie, contenant et configuration complète ; réconcilier par sortie et valider visuellement avant de conclure.",
+      "documentary_status": "Prévention",
+      "sources": [
+        {
+          "title": "KScreen 6.8.2",
+          "url": "https://github.com/KDE/kscreen/tree/v6.8.2/kcm"
+        },
+        {
+          "title": "Plasma panel scripting",
+          "url": "https://develop.kde.org/docs/plasma/scripting/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 168,
+      "risk": "Les instructions X11 ne sont pas transposables à Plasma 6.8, dont la session est Wayland-only.",
+      "mitigation": "Supprimer les chemins X11 du support obligatoire ; conserver seulement la compatibilité des applications Xwayland prévue par KWin.",
+      "documentary_status": "Confirmé",
+      "sources": [
+        {
+          "title": "Annonce Plasma 6.8",
+          "url": "https://kde.org/announcements/plasma/6/6.8.0/"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 169,
+      "risk": "Activer `agent`, `a11y`, injection clavier/souris ou contrôle distant pour résoudre un problème ouvre une surface sensible sans que l’utilisateur l’ait demandé.",
+      "mitigation": "Toujours désactivé par défaut côté Islansia, consentement séparé, portée minimale, indicateur visible et journal ; ouvrir l’interface native si nécessaire.",
+      "documentary_status": "Prévention de sécurité",
+      "sources": [
+        {
+          "title": "pleamar-wm config.example",
+          "url": "https://github.com/k4ditano/pleamar-wm/blob/main/config.example"
+        },
+        {
+          "title": "KRDP",
+          "url": "https://github.com/KDE/krdp/tree/v6.8.2/src/kcm"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 170,
+      "risk": "Choisir la capture directe alors qu’un portail est requis peut échouer, ou contourner le modèle de consentement attendu.",
+      "mitigation": "Détection des protocoles et politique du compositeur ; portail quand il est requis, consentement explicite, arrêt de la capture dès que la fonction est fermée.",
+      "documentary_status": "Prévention",
+      "sources": [
+        {
+          "title": "XDG Desktop Portal ScreenCast",
+          "url": "https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 171,
+      "risk": "Le presse-papiers ne fonctionne pas partout avec le même protocole ; `ext-data-control-v1` et le fallback wlr ne sont pas universels.",
+      "mitigation": "Détecter `ext-data-control-v1`, puis `wlr-data-control-unstable-v1`, sinon désactiver l’historique plutôt que capturer par injection ou focus forcé.",
+      "documentary_status": "Prévention conditionnelle",
+      "sources": [
+        {
+          "title": "ext-data-control-v1",
+          "url": "https://wayland.app/protocols/ext-data-control-v1"
+        },
+        {
+          "title": "wlr-data-control",
+          "url": "https://wayland.app/protocols/wlr-data-control-unstable-v1"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 172,
+      "risk": "Une liste de workspaces obtenue par IPC peut diverger de `ext-workspace-v1` ou de l’état réel après changement de compositeur.",
+      "mitigation": "Une seule source par adaptateur, abonnement aux événements, resynchronisation et tests de création/suppression/renommage ; pas de double autorité.",
+      "documentary_status": "Prévention",
+      "sources": [
+        {
+          "title": "ext-workspace-v1",
+          "url": "https://wayland.app/protocols/ext-workspace-v1"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 173,
+      "risk": "Viser tous les compositeurs dès le MVP multiplie les combinaisons de protocoles, versions, GPU et paquets, et laisse des routes non testées présentées comme supportées.",
+      "mitigation": "Quatre cibles principales seulement, matrice de capacités et niveau de support explicite ; adaptateurs communautaires non certifiés séparés.",
+      "documentary_status": "Prévention de périmètre",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 174,
+      "risk": "L’installation automatique d’un plugin, mod, paquet AUR ou projet d’inspiration peut exécuter du code non relu et modifier des fichiers hors d’Islansia.",
+      "mitigation": "Aucun fork/installation automatique ; revue de licence et de code, confirmation explicite, version épinglée, rollback et inventaire des fichiers touchés.",
+      "documentary_status": "Prévention de sécurité",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 175,
+      "risk": "Une transaction de thème qui écrit plusieurs applications une par une peut laisser un mélange de thèmes après crash ou refus d’un programme.",
+      "mitigation": "Prévalidation, sauvegarde, manifeste transactionnel, état « partiel » visible et rollback par cible ; ne jamais annoncer une atomicité inter-processus impossible.",
+      "documentary_status": "Prévention",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 176,
+      "risk": "Des templates de thème contenant commandes, chemins ou chaînes non échappées peuvent provoquer injection ou corruption de configuration.",
+      "mitigation": "Templates déclaratifs sans exécution, échappement propre au format, chemins autorisés, validation syntaxique et aperçu du diff avant application.",
+      "documentary_status": "Prévention",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 177,
+      "risk": "Journaliser les arguments Polkit, le contenu du presse-papiers, les paroles, les titres ou les chemins personnels ferait fuiter des données dans `Super+B`.",
+      "mitigation": "Redaction au collecteur et à l’export, liste d’autorisation des champs, aucun secret dans les logs, rapport filtré par défaut.",
+      "documentary_status": "Prévention",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 178,
+      "risk": "Les profils de performance peuvent modifier gouverneur, ordonnanceur, RT, DPMS ou services sans restauration, dégradant stabilité et audio.",
+      "mitigation": "Profils non privilégiés par défaut, actions privilégiées via Polkit avec confirmation, aucune RT-priorisation PipeWire, état antérieur et rollback.",
+      "documentary_status": "Prévention",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 179,
+      "risk": "Les caches de paroles, pochettes, historique et plugins peuvent croître sans borne et conserver des données après désactivation d’un module.",
+      "mitigation": "Quota, TTL, comptabilité par module, purge à la désinstallation optionnelle et bouton « effacer les données » distinct de « désactiver ».",
+      "documentary_status": "Prévention",
+      "sources": [],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    },
+    {
+      "id": 180,
+      "risk": "La page Developer de denial ne prouve pas que le développement Flutter est disponible : le paquet optionnel indiqué peut être indisponible ou en pause selon la génération.",
+      "mitigation": "Détecter les outils réellement installés, griser les actions absentes et ne jamais installer automatiquement le paquet de développement.",
+      "documentary_status": "Confirmé comme limitation conditionnelle",
+      "sources": [
+        {
+          "title": "denial README",
+          "url": "https://github.com/denialwm/denial"
+        },
+        {
+          "title": "Developer page",
+          "url": "https://github.com/denialwm/denial/blob/main/plugins/denial_desktop/lib/src/settings/widgets/settings_developer_page.dart"
+        }
+      ],
+      "implementation_evidence": "not_revalidated_by_this_repository"
+    }
+  ]
+}

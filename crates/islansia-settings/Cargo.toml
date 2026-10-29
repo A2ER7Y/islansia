@@ -1,0 +1,17 @@
+[package]
+name = "islansia-settings"
+version = "0.1.0"
+description = "Application Paramètres Islansia, sans écriture native directe"
+edition = "2021"
+rust-version = "1.65"
+license = "MIT"
+
+[[bin]]
+name = "islansia-settings"
+path = "src/main.rs"
+
+[dependencies]
+iced = { version = "=0.7.0", features = ["tokio"] }
+islansia-core = { path = "../islansia-core" }
+# Pin direct nécessaire pour reproduire la résolution historique avec calloop 0.12.
+smithay-clipboard = "=0.7.0"

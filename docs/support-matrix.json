@@ -1,0 +1,150 @@
+{
+  "format": 1,
+  "warning": "Spécifié ou expérimental ne signifie pas validé. Aucune cible native n’est certifiée par cette matrice.",
+  "entries": [
+    {
+      "feature": "compositor_adapter_contract",
+      "compositor": "hyprland",
+      "engine": "rust",
+      "support": "specified_unvalidated",
+      "native_validation": "not_run",
+      "automated_evidence": "mock_contract_only",
+      "release_claim": false
+    },
+    {
+      "feature": "compositor_adapter_contract",
+      "compositor": "kde_plasma",
+      "engine": "rust",
+      "support": "specified_unvalidated",
+      "native_validation": "not_run",
+      "automated_evidence": "mock_contract_only",
+      "release_claim": false
+    },
+    {
+      "feature": "compositor_adapter_contract",
+      "compositor": "denial",
+      "engine": "rust",
+      "support": "experimental_degraded_unvalidated",
+      "native_validation": "not_run",
+      "automated_evidence": "mock_contract_only",
+      "release_claim": false
+    },
+    {
+      "feature": "compositor_adapter_contract",
+      "compositor": "pleamar_wm",
+      "engine": "rust",
+      "support": "experimental_unvalidated",
+      "native_validation": "not_run",
+      "automated_evidence": "mock_contract_only",
+      "release_claim": false
+    },
+    {
+      "feature": "layer_shell",
+      "compositor": "hyprland",
+      "engine": "pleamar",
+      "support": "specified_unvalidated",
+      "native_validation": "not_run",
+      "automated_evidence": "none",
+      "release_claim": false
+    },
+    {
+      "feature": "layer_shell",
+      "compositor": "kde_plasma",
+      "engine": "pleamar",
+      "support": "specified_unvalidated",
+      "native_validation": "not_run",
+      "automated_evidence": "none",
+      "release_claim": false
+    },
+    {
+      "feature": "layer_shell",
+      "compositor": "denial",
+      "engine": "pleamar",
+      "support": "unavailable_at_pinned_commit",
+      "native_validation": "not_run",
+      "automated_evidence": "none",
+      "release_claim": false
+    },
+    {
+      "feature": "layer_shell",
+      "compositor": "pleamar_wm",
+      "engine": "pleamar",
+      "support": "experimental_unvalidated",
+      "native_validation": "not_run",
+      "automated_evidence": "none",
+      "release_claim": false
+    },
+    {
+      "feature": "session_lock",
+      "compositor": "hyprland",
+      "engine": "pleamar",
+      "support": "specified_unvalidated",
+      "native_validation": "not_run",
+      "automated_evidence": "none",
+      "release_claim": false
+    },
+    {
+      "feature": "session_lock",
+      "compositor": "kde_plasma",
+      "engine": "pleamar",
+      "support": "specified_unvalidated",
+      "native_validation": "not_run",
+      "automated_evidence": "none",
+      "release_claim": false
+    },
+    {
+      "feature": "session_lock",
+      "compositor": "denial",
+      "engine": "pleamar",
+      "support": "unknown",
+      "native_validation": "not_run",
+      "automated_evidence": "none",
+      "release_claim": false
+    },
+    {
+      "feature": "session_lock",
+      "compositor": "pleamar_wm",
+      "engine": "pleamar",
+      "support": "experimental_unvalidated",
+      "native_validation": "not_run",
+      "automated_evidence": "none",
+      "release_claim": false
+    },
+    {
+      "feature": "native_settings",
+      "compositor": "hyprland",
+      "engine": "rust_iced_and_native_authority",
+      "support": "not_implemented",
+      "native_validation": "not_run",
+      "automated_evidence": "none",
+      "release_claim": false
+    },
+    {
+      "feature": "native_settings",
+      "compositor": "kde_plasma",
+      "engine": "rust_iced_and_native_authority",
+      "support": "external_systemsettings_link_only",
+      "native_validation": "not_run",
+      "automated_evidence": "none",
+      "release_claim": false
+    },
+    {
+      "feature": "native_settings",
+      "compositor": "denial",
+      "engine": "rust_iced_and_native_authority",
+      "support": "not_implemented",
+      "native_validation": "not_run",
+      "automated_evidence": "none",
+      "release_claim": false
+    },
+    {
+      "feature": "native_settings",
+      "compositor": "pleamar_wm",
+      "engine": "rust_iced_and_native_authority",
+      "support": "not_implemented",
+      "native_validation": "not_run",
+      "automated_evidence": "none",
+      "release_claim": false
+    }
+  ]
+}

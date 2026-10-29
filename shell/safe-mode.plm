@@ -1,0 +1,7 @@
+// Scène de secours locale minimale ; marea-plm figée reste la route N1 prévue.
+scene IslansiaSafeMode {
+    surface { size: 560, 120; anchor: center; screens: all }
+    box { from: 0, 0; size: 560, 120; corner: 20; color: #1b1e24 }
+    text "Islansia — mode sans plugins ni mods" { at: 280, 45; anchor: center; size: 17; color: #f2f4f8 }
+    text "La restauration native exige l’adaptateur de votre compositeur." { at: 280, 78; anchor: center; size: 12; color: #f2f4f8 }
+}

@@ -1,0 +1,453 @@
+use crate::{IslansiaError, Result};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const MAX_FILES: usize = 4096;
+const MAX_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub path: PathBuf,
+    pub sha256: String,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GenerationManifest {
+    pub format: u32,
+    pub generation: String,
+    pub created_at_unix: u64,
+    pub parent: Option<String>,
+    pub components: BTreeMap<String, String>,
+    pub files: Vec<FileEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CurrentPointer {
+    pub format: u32,
+    pub generation: String,
+    pub previous: Option<String>,
+    pub activated_at_unix: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct GenerationStore {
+    root: PathBuf,
+}
+
+impl GenerationStore {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    fn generations(&self) -> PathBuf {
+        self.root.join("generations")
+    }
+
+    fn staging(&self) -> PathBuf {
+        self.root.join("staging")
+    }
+
+    fn pointer_path(&self) -> PathBuf {
+        self.root.join("current.json")
+    }
+
+    fn generation_dir(&self, id: &str) -> Result<PathBuf> {
+        validate_id(id)?;
+        Ok(self.generations().join(id))
+    }
+
+    pub fn current(&self) -> Result<Option<CurrentPointer>> {
+        if !self.pointer_path().exists() {
+            return Ok(None);
+        }
+        let pointer: CurrentPointer = read_json(&self.pointer_path())?;
+        self.validate_generation(&pointer.generation)?;
+        Ok(Some(pointer))
+    }
+
+    pub fn current_payload(&self) -> Result<Option<PathBuf>> {
+        Ok(self
+            .current()?
+            .map(|pointer| {
+                self.generations()
+                    .join(&pointer.generation)
+                    .join("payload")
+            }))
+    }
+
+    /// Prépare une génération complète sans modifier le pointeur actif.
+    pub fn stage(
+        &self,
+        source: &Path,
+        components: BTreeMap<String, String>,
+    ) -> Result<GenerationManifest> {
+        if !source.is_dir() {
+            return Err(IslansiaError::InvalidState(
+                "source de génération absente".to_owned(),
+            ));
+        }
+        let id = new_id();
+        let staging_dir = self.staging().join(&id);
+        let payload = staging_dir.join("payload");
+        std::fs::create_dir_all(&payload)?;
+        let mut files = Vec::new();
+        copy_tree(source, &payload, source, &mut files)?;
+        files.sort_by(|left, right| left.path.cmp(&right.path));
+        if files.is_empty() {
+            return Err(IslansiaError::InvalidState(
+                "génération vide refusée".to_owned(),
+            ));
+        }
+        let parent = self.current()?.map(|pointer| pointer.generation);
+        let manifest = GenerationManifest {
+            format: 1,
+            generation: id.clone(),
+            created_at_unix: now(),
+            parent,
+            components,
+            files,
+        };
+        write_json_atomic(&staging_dir.join("manifest.json"), &manifest)?;
+        let final_dir = self.generation_dir(&id)?;
+        std::fs::create_dir_all(self.generations())?;
+        std::fs::rename(&staging_dir, &final_dir)?;
+        self.validate_generation(&id)?;
+        Ok(manifest)
+    }
+
+    pub fn validate_generation(&self, id: &str) -> Result<()> {
+        let directory = self.generation_dir(id)?;
+        let manifest: GenerationManifest = read_json(&directory.join("manifest.json"))?;
+        if manifest.format != 1 || manifest.generation != id {
+            return Err(IslansiaError::InvalidState(
+                "manifeste de génération incohérent".to_owned(),
+            ));
+        }
+        for entry in &manifest.files {
+            validate_relative_path(&entry.path)?;
+            let path = directory.join("payload").join(&entry.path);
+            let metadata = std::fs::symlink_metadata(&path)?;
+            if !metadata.is_file() || metadata.file_type().is_symlink() {
+                return Err(IslansiaError::UnsafePath(entry.path.clone()));
+            }
+            let (hash, bytes) = hash_file(&path)?;
+            if hash != entry.sha256 || bytes != entry.bytes {
+                return Err(IslansiaError::HealthCheck(format!(
+                    "hash invalide pour {}",
+                    entry.path.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Le health check reçoit le payload candidat. En cas d’échec, le pointeur
+    /// actif n’a jamais changé : shell, services et thèmes restent sur la même révision.
+    pub fn activate<F>(&self, id: &str, mut health_check: F) -> Result<CurrentPointer>
+    where
+        F: FnMut(&Path) -> Result<()>,
+    {
+        self.validate_generation(id)?;
+        let candidate_dir = self.generation_dir(id)?;
+        health_check(&candidate_dir.join("payload"))?;
+        let previous = self.current()?;
+        let pointer = CurrentPointer {
+            format: 1,
+            generation: id.to_owned(),
+            previous: previous.as_ref().map(|current| current.generation.clone()),
+            activated_at_unix: now(),
+        };
+        if let Some(previous) = previous {
+            let history = self.root.join("history");
+            std::fs::create_dir_all(&history)?;
+            write_json_atomic(&history.join(format!("{}.json", previous.generation)), &previous)?;
+        }
+        write_json_atomic(&self.pointer_path(), &pointer)?;
+        let reread: CurrentPointer = read_json(&self.pointer_path())?;
+        if reread != pointer {
+            return Err(IslansiaError::HealthCheck(
+                "lecture après bascule différente".to_owned(),
+            ));
+        }
+        Ok(pointer)
+    }
+
+    pub fn rollback(&self) -> Result<CurrentPointer> {
+        let current = self.current()?.ok_or_else(|| {
+            IslansiaError::InvalidState("aucune génération active".to_owned())
+        })?;
+        let previous_id = current.previous.ok_or_else(|| {
+            IslansiaError::InvalidState("aucune génération précédente".to_owned())
+        })?;
+        self.validate_generation(&previous_id)?;
+        let previous_pointer: CurrentPointer = read_json(
+            &self
+                .root
+                .join("history")
+                .join(format!("{previous_id}.json")),
+        )?;
+        let pointer = CurrentPointer {
+            format: 1,
+            generation: previous_id,
+            previous: previous_pointer.previous,
+            activated_at_unix: now(),
+        };
+        write_json_atomic(&self.pointer_path(), &pointer)?;
+        Ok(pointer)
+    }
+
+    pub fn prune_staging(&self) -> Result<()> {
+        if self.staging().exists() {
+            std::fs::remove_dir_all(self.staging())?;
+        }
+        Ok(())
+    }
+}
+
+pub fn validate_relative_path(path: &Path) -> Result<()> {
+    if path.as_os_str().is_empty() || path.is_absolute() {
+        return Err(IslansiaError::UnsafePath(path.to_path_buf()));
+    }
+    if path.components().any(|component| {
+        !matches!(component, Component::Normal(_))
+            || component.as_os_str() == ".."
+    }) {
+        return Err(IslansiaError::UnsafePath(path.to_path_buf()));
+    }
+    Ok(())
+}
+
+fn validate_id(id: &str) -> Result<()> {
+    if id.is_empty()
+        || id.len() > 80
+        || !id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    {
+        return Err(IslansiaError::InvalidState(
+            "identifiant de génération invalide".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn new_id() -> String {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    format!("g-{nanos}-{}-{sequence}", std::process::id())
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn copy_tree(
+    source: &Path,
+    destination: &Path,
+    root: &Path,
+    entries: &mut Vec<FileEntry>,
+) -> Result<()> {
+    if entries.len() >= MAX_FILES {
+        return Err(IslansiaError::InvalidState(
+            "trop de fichiers dans la génération".to_owned(),
+        ));
+    }
+    for item in std::fs::read_dir(source)? {
+        let item = item?;
+        let source_path = item.path();
+        let metadata = std::fs::symlink_metadata(&source_path)?;
+        if metadata.file_type().is_symlink() {
+            return Err(IslansiaError::UnsafePath(source_path));
+        }
+        let relative = source_path
+            .strip_prefix(root)
+            .map_err(|_| IslansiaError::UnsafePath(source_path.clone()))?
+            .to_path_buf();
+        validate_relative_path(&relative)?;
+        let destination_path = destination.join(&relative);
+        if metadata.is_dir() {
+            std::fs::create_dir_all(&destination_path)?;
+            copy_tree(&source_path, destination, root, entries)?;
+        } else if metadata.is_file() {
+            if let Some(parent) = destination_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::copy(&source_path, &destination_path)?;
+            let (sha256, bytes) = hash_file(&destination_path)?;
+            if entries.iter().map(|entry| entry.bytes).sum::<u64>() + bytes
+                > MAX_TOTAL_BYTES
+            {
+                return Err(IslansiaError::InvalidState(
+                    "génération supérieure à 512 Mio".to_owned(),
+                ));
+            }
+            entries.push(FileEntry {
+                path: relative,
+                sha256,
+                bytes,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn hash_file(path: &Path) -> Result<(String, u64)> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    let mut bytes = 0_u64;
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+        bytes += count as u64;
+    }
+    Ok((format!("{:x}", hasher.finalize()), bytes))
+}
+
+fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
+    let mut text = String::new();
+    File::open(path)?.read_to_string(&mut text)?;
+    Ok(serde_json::from_str(&text)?)
+}
+
+fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    let parent = path.parent().ok_or_else(|| IslansiaError::UnsafePath(path.to_path_buf()))?;
+    std::fs::create_dir_all(parent)?;
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temporary)?;
+        file.write_all(&serde_json::to_vec_pretty(value)?)?;
+        file.write_all(b"\n")?;
+        file.sync_all()?;
+    }
+    if let Err(error) = std::fs::rename(&temporary, path) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error.into());
+    }
+    File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source() -> tempfile::TempDir {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::create_dir(directory.path().join("shell")).unwrap();
+        std::fs::write(directory.path().join("shell/island.plm"), "scene Test {}").unwrap();
+        std::fs::write(directory.path().join("config.json"), "{}").unwrap();
+        directory
+    }
+
+    fn components() -> BTreeMap<String, String> {
+        BTreeMap::from([
+            ("shell".to_owned(), "revision-a".to_owned()),
+            ("services".to_owned(), "revision-a".to_owned()),
+            ("theme".to_owned(), "revision-a".to_owned()),
+        ])
+    }
+
+    #[test]
+    fn activation_apres_hash_et_health_check() {
+        let source = source();
+        let root = tempfile::tempdir().unwrap();
+        let store = GenerationStore::new(root.path());
+        let manifest = store.stage(source.path(), components()).unwrap();
+        let pointer = store
+            .activate(&manifest.generation, |payload| {
+                assert!(payload.join("shell/island.plm").is_file());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(pointer.generation, manifest.generation);
+        assert!(store.current_payload().unwrap().unwrap().is_dir());
+    }
+
+    #[test]
+    fn echec_health_check_ne_change_pas_la_generation_active() {
+        let source = source();
+        let root = tempfile::tempdir().unwrap();
+        let store = GenerationStore::new(root.path());
+        let first = store.stage(source.path(), components()).unwrap();
+        store.activate(&first.generation, |_| Ok(())).unwrap();
+        let second = store.stage(source.path(), components()).unwrap();
+        assert!(store
+            .activate(&second.generation, |_| {
+                Err(IslansiaError::HealthCheck("crash simulé".to_owned()))
+            })
+            .is_err());
+        assert_eq!(store.current().unwrap().unwrap().generation, first.generation);
+    }
+
+    #[test]
+    fn corruption_detectee_avant_bascule() {
+        let source = source();
+        let root = tempfile::tempdir().unwrap();
+        let store = GenerationStore::new(root.path());
+        let manifest = store.stage(source.path(), components()).unwrap();
+        let path = root
+            .path()
+            .join("generations")
+            .join(&manifest.generation)
+            .join("payload/config.json");
+        std::fs::write(path, "corrompu").unwrap();
+        assert!(store.activate(&manifest.generation, |_| Ok(())).is_err());
+    }
+
+    #[test]
+    fn rollback_de_l_ensemble() {
+        let source = source();
+        let root = tempfile::tempdir().unwrap();
+        let store = GenerationStore::new(root.path());
+        let first = store.stage(source.path(), components()).unwrap();
+        store.activate(&first.generation, |_| Ok(())).unwrap();
+        let second = store.stage(source.path(), components()).unwrap();
+        store.activate(&second.generation, |_| Ok(())).unwrap();
+        assert_eq!(store.rollback().unwrap().generation, first.generation);
+    }
+
+    #[test]
+    fn chemins_traversants_refuses() {
+        assert!(validate_relative_path(Path::new("../secret")).is_err());
+        assert!(validate_relative_path(Path::new("/etc/passwd")).is_err());
+        assert!(validate_relative_path(Path::new("shell/island.plm")).is_ok());
+    }
+
+    #[test]
+    fn liens_symboliques_non_copies() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let source = source();
+            symlink("/etc/passwd", source.path().join("secret")).unwrap();
+            let root = tempfile::tempdir().unwrap();
+            let store = GenerationStore::new(root.path());
+            assert!(store.stage(source.path(), components()).is_err());
+        }
+    }
+}

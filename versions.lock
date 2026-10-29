@@ -1,0 +1,65 @@
+# Verrous établis le 2026-10-30. Un commit présent ici n’est pas une certification matérielle.
+format = 1
+
+[project]
+schema = 1
+engine = "pleamar"
+branch_development = "dev"
+branch_release = "projet"
+
+[documentation]
+architecture_sha256 = "eea6464ebf770b9804f328b0f1bab2b1136797685b0d8345b505ef3872d5a041"
+audit_sha256 = "5670a9e8a35c6bf0ba9bc03c57069ae0488417b0c684556b9f6cecf391eb935e"
+
+[pleamar]
+repository = "https://github.com/k4ditano/pleamar.git"
+commit = "0fe8d911f3c06542022bc9ccdbe60a7204e11eb6"
+runtime_version = "0.4.31"
+documentation_example_version = "0.4.13"
+runtime_version_basis = "Cargo.toml_au_commit_epingle"
+rust_edition = "2024"
+language_version = "0.4"
+license = "BSD-3-Clause"
+status = "source_chargee_validation_locale_requise"
+
+[marea_plm]
+repository = "https://github.com/k4ditano/marea-plm.git"
+commit = "d0cad02814f761531cd3a365ac48e549df03f8b0"
+license = "BSD-3-Clause"
+role = "fallback_seulement_sans_configuration_preexistante"
+status = "source_chargee_non_activee"
+
+[pleamar_wm]
+repository = "https://github.com/k4ditano/pleamar-wm.git"
+commit = "c7776d4323dfc006cb19aef54c375ef63c293eca"
+support = "experimental"
+status = "protocoles_a_tester"
+
+[denial]
+repository = "https://github.com/denialwm/denial.git"
+commit = "c96375a190a200b6343868afc42d4492b6badb9d"
+support = "experimental_degrade"
+layer_shell = false
+schema_version = "non_resolu_10_ou_28_selon_code_epingle"
+status = "shell_externe_bloque_sans_layer_shell"
+
+[hyprland]
+requested_version = "0.56.2^61.git23118f9-1"
+commit = "23118f9"
+configuration = "lua"
+status = "pin_documentaire_a_verifier_sur_cible"
+
+[hypredging]
+enabled = false
+reason = "risque_113_aucun_triplet_compatible_verifie"
+
+[quickshell]
+enabled = false
+role = "plan_B_uniquement"
+version = "0.3.2"
+
+[rust]
+minimum_core = "1.63"
+minimum_settings = "1.65"
+ci_toolchain = "1.65.0"
+status = "toolchain_absente_lors_de_la_validation_locale"

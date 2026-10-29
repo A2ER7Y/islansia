@@ -1,0 +1,11 @@
+/target
+**/target
+*.log
+*.tmp
+.capabilities.local.json
+/state
+/build
+/dist
+.DS_Store
+__pycache__/
+*.pyc

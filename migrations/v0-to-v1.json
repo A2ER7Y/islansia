@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "from": 0,
+  "to": 1,
+  "operations": [
+    {
+      "op": "rename_if_target_absent",
+      "from": "bubble",
+      "to": "island"
+    },
+    {
+      "op": "set",
+      "path": "schema_version",
+      "value": 1
+    }
+  ],
+  "future_versions": "reject",
+  "executable": false
+}

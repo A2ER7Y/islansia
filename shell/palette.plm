@@ -1,0 +1,6 @@
+// Palette du socle : les thèmes lents remplaceront ces tokens par génération.
+library IslansiaPalette {
+    let coal = #15181d
+    let ink = #f2f4f8
+    let accent = #8bd5ca
+}
