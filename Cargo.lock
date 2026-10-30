@@ -178,6 +178,7 @@ dependencies = [
  "clap",
  "islansia-core",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
