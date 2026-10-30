@@ -52,9 +52,23 @@
       "compositor": "kde_plasma",
       "engine": "pleamar",
       "support": "specified_unvalidated",
-      "native_validation": "not_run",
-      "automated_evidence": "none",
-      "release_claim": false
+      "native_validation": "partial_nested_session",
+      "automated_evidence": "nested_session_harness",
+      "release_claim": false,
+      "native_evidence": {
+        "date": "2026-10-30",
+        "compositor_version": "KWin 6.7.5 (Ultramarine 44)",
+        "engine_version": "pleamar 0.4.31, commit 0fe8d911f3c06542022bc9ccdbe60a7204e11eb6",
+        "mode": "kwin_wayland --virtual imbriqué, sans fenêtre, une puis deux sorties 1920×1080 à l’échelle 1",
+        "command": "scripts/session_jetable.sh",
+        "scenarios": [
+          "A1c",
+          "A1m",
+          "S1",
+          "S1c"
+        ],
+        "limits": "Session DRM réelle, échelles fractionnaires, hotplug, plein écran, zone exclusive, panneaux Plasma et rendu visuel non testés ; aucune capture."
+      }
     },
     {
       "feature": "layer_shell",

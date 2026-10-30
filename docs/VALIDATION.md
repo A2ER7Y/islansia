@@ -2,6 +2,100 @@
 
 Rapport cumulatif du socle Islansia. Il ne constitue pas une release candidate et ne certifie aucune cible native. Chaque passe est datée ; une passe ultérieure ne lève une limite d’une passe précédente qu’avec une preuve rejouée sur l’arbre concerné.
 
+## Passe 6 — 2026-10-30 — session Wayland jetable : lanceur, scène et application Paramètres
+
+Choix de l’utilisateur : tests réels dans une session jetable ; dépôt laissé en local, rien n’est envoyé.
+
+### Session jetable
+
+- `scripts/session_jetable.sh` lance KWin 6.7.5 (paquets Ultramarine 44, Plasma 6.7.5) en compositeur imbriqué sans fenêtre : `kwin_wayland --virtual`, 1920×1080, `--no-lockscreen --no-global-shortcuts --no-kactivities`, avec une sortie puis deux.
+- Bus D-Bus privé (`dbus-run-session`) sans répertoire de services : aucun service n’est activé automatiquement. L’environnement est vidé (`env -i`), puis `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR` et `TMPDIR` désignent un dossier temporaire supprimé à la fin. KWin imbriqué ne joint pas le PipeWire de la session réelle (« Failed to connect PipeWire context »).
+- Fenêtres et surfaces lues par des scripts KWin en lecture seule, sur ce bus privé. Aucune capture d’écran ni injection d’entrée.
+- Matériel : NVIDIA GeForce RTX 5070 (01:00.0) et AMD Raphael intégrée (0c:00.0). KWin imbriqué compose sur la carte NVIDIA, d’après pleamar.
+- pleamar 0.4.31 · language 0.4, SHA-256 `1e76b838eb43e7040f2b4214a4490406a593a6364b33a6055552cf7d44407b90` (binaire de la passe 3).
+- Protocoles publiés par ce KWin imbriqué (`wayland-info`), entre autres : `zwlr_layer_shell_v1`, `zwp_linux_dmabuf_v1`, `ext_data_control_manager_v1`, `ext_idle_notifier_v1`, `wp_fractional_scale_manager_v1`, `org_kde_plasma_shell`. Absents : `ext_session_lock_manager_v1` (verrouillage désactivé par `--no-lockscreen`), `ext_image_copy_capture` et `ext_workspace`. Ces constats décrivent ce KWin imbriqué, pas la session DRM réelle ; `capabilities.json` n’est pas modifié.
+- Commande : `ISLANSIA_PLEAMAR=…/pleamar ISLANSIA_SETTINGS_ENV="VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.x86_64.json" scripts/session_jetable.sh`
+
+### Défauts trouvés et corrigés
+
+| Défaut | Effet observé | Correction | Preuves |
+| --- | --- | --- | --- |
+| `launch` appelait `pleamar FICHIER` | pleamar 0.4.31 n’accepte la scène que par `--scene` : aide affichée, code 2, aucun lancement possible ; `safe-mode` avait le même défaut | `pleamar --scene island.plm --no-hud`, lancé depuis `shell/` | A1 ; `lancement_pret_puis_arret_propre` |
+| Graphe de frames (HUD) affiché par défaut | Surface agrandie de la hauteur du HUD | `--no-hud` | A1c : 1920×128 |
+| Conflit cherché sur toute la machine | Le Quickshell de la session réelle faisait refuser tout lancement, même dans une session séparée | Conflit seulement si même affichage Wayland ou même bus de session ; tout cas indéterminé compte comme un conflit (#26, #102) | A1a, A7, A7e ; cinq tests de banc |
+| Aucun état « prêt » | Le lanceur n’annonçait rien | `hello` avec le PID lancé et `describe` sur un panneau non vide ; sinon arrêt et code 3 | A1, A8 ; `etat_pret_jamais_atteint_arrete_l_instance`, `plantage_avant_l_etat_pret` |
+| Enregistrement périmé bloquant | Après la mort du lanceur puis de la scène, `launch` refusait et `stop` échouait sans nettoyer | Enregistrement « PID instant » ; un enregistrement périmé est retiré sans signal | A4 ; `enregistrement_perime_retire_sans_signal` |
+| PID réutilisé | `status` se fiait à `kill -0` | Identité : PID, instant de démarrage, dossier courant et scène | A5 ; `pid_reutilise_par_un_autre_programme_jamais_signale`, `meme_scene_mais_autre_demarrage_jamais_signale` |
+| `stop` sans attente | Enregistrement retiré avant la fin réelle de la scène | SIGTERM, attente, puis SIGKILL après le délai de grâce | `sigterm_ignore_puis_sigkill_apres_le_delai_de_grace` |
+| Lanceur interrompu | Scène laissée orpheline | Le lanceur arrête sa scène, puis sort avec le code 143 | A10 ; `lanceur_interrompu_arrete_sa_scene` |
+| Chemin personnel dans les journaux | pleamar recevait un chemin absolu ; bash écrivait « …/islansia.sh: line N: PID Killed … » quand la scène était tuée | Chemins relatifs depuis `shell/` ; message de `wait` supprimé | C1 ; `scene_tuee_sans_chemin_dans_les_messages` |
+| Paramètres : `--config` sans fichier, page inconnue | Retour silencieux à la configuration réelle ; page Général affichée sans le dire | Arguments stricts, code 2, messages qui ne recopient pas l’argument | B3, B3b ; six tests unitaires |
+
+Démonstration sur l’ancien lanceur, dans un worktree git jetable : les 16 premiers tests du banc y échouent tous. Sur cette machine, la première cause est le refus déclenché par le Quickshell de la session réelle, avant même l’appel `pleamar FICHIER`. Le 17ᵉ test (chemin dans les messages) échoue sur le lanceur corrigé privé de la seule redirection de `wait`.
+
+### Résultats en session jetable
+
+Dernier passage, sur l’arbre final : 77 contrôles réussis, 8 constats, 1 échec (B0).
+
+| Scénarios | Attendu | Obtenu |
+| --- | --- | --- |
+| A1 — lancement nominal | Prêt mesuré, surface layer-shell, logique Luau exécutée, arrêt propre | `{"ready":true,"readiness_ms":426}` ; pleamar : « first frame 423 ms » ; KWin : surface `pleamar` en 0,0, 1920×128, sur `Virtual-0` ; « island.luau running », puis « island expanded: true » après `emit toggle`, et `get expanded` = `true` ; `stop` → `{"stopped":true}`, lanceur en code 0, processus et surface disparus, enregistrement retiré |
+| A1a — shell d’une autre session | Pas de refus | Un processus Quickshell de la session réelle actif ; A1 prêt |
+| A2 — double lancement | Refus, première instance intacte | Code 2 « déjà lancé » ; la première instance répond toujours |
+| A3 — scène tuée par SIGKILL | Lanceur en code 137, enregistrement retiré | 137 ; retiré |
+| A4 — lanceur tué, puis scène tuée | Enregistrement périmé nettoyé, relance possible | `status` actif puis inactif ; `stop` → `{"stopped":false,"stale_record_removed":true}` ; socket IPC orphelin présent ; relance prête en 211 ms, pleamar remplaçant le socket mort |
+| A5 — PID réutilisé | Aucun signal | Programme étranger et instance non enregistrée de la même scène épargnés ; enregistrements retirés |
+| A6 — scène invalide | Refus avant lancement | Code 2 « scène refusée par le vérificateur pleamar » ; aucune scène, aucun enregistrement |
+| A7 — autre shell dans la session | Refus, shell existant intact | `waybar` : code 2, toujours actif ; shell sans affichage établi : code 2 |
+| A8 — état prêt non atteint (délai de 1 ms) | Code 3, instance arrêtée | Code 3 ; aucune scène ; aucun enregistrement |
+| A9 — scène rendue invalide pendant l’exécution | Ancienne scène conservée (§4.3) | pleamar : « reload · the scene stays as it was », avec ligne et colonne ; `describe` toujours servi ; arrêt en code 0 |
+| A10 — SIGTERM au lanceur | Scène arrêtée avec lui | Code 143 ; scène terminée ; enregistrement retiré |
+| S1 — deux sorties | Une surface par écran (`screens: each`) | `Virtual-0` en 0,0 et `Virtual-1` en 1920,0, en 1920×128 chacune ; deux panneaux composés selon pleamar |
+| B0 — Paramètres sans choix de carte | Fenêtre visible | **Échec** : aucune fenêtre, code 0 ; « error 7: importing the supplied dmabufs failed » |
+| B1 à B4 — Paramètres, carte du compositeur imposée | Fenêtre, fermeture en code 0, aucune écriture | Fenêtre `islansia-settings` « Islansia — Paramètres » en 1024×814 pour les quatre pages et pour chaque fichier ; configuration absente jamais créée ; fichiers valide, tronqué, à champ inconnu, de schéma futur et en lecture seule identiques (empreinte et mode) ; `--config` sans fichier et `--page inconnue` : code 2 ; aucune panique |
+| C1 à C4 — isolement | Aucun chemin personnel, rien de modifié hors du dossier temporaire | Aucun chemin personnel dans les journaux ; emplacements réels inchangés (skills pleamar des agents, `~/.config/pleamar`, configuration et état Islansia, sockets pleamar réels) ; aucun processus restant ; aucun fichier écrit dans `shell/` |
+
+Autres constats : la scène affiche l’heure du service `clock`. Après le rechargement refusé (A9), pleamar signale une fois qu’une ombre dépasse la surface de 10 px de chaque côté ; ce message n’apparaît pas en fonctionnement normal.
+
+### Défaut ouvert : application Paramètres sur machine hybride (B0)
+
+iced 0.7.0 (iced_wgpu 0.8.0, wgpu 0.14.2, winit 0.27.5) demande un adaptateur `LowPower` quand l’anticrénelage est désactivé : wgpu choisit la carte intégrée AMD, alors que KWin imbriqué compose sur la carte NVIDIA. KWin refuse d’importer ses tampons (`zwp_linux_dmabuf_v1`, erreur 7) et coupe le client (« error in client communication »). L’application se termine alors **avec le code 0 sans avoir affiché de fenêtre** : vu de l’appelant, c’est un faux succès.
+
+Essais exploratoires dans la même session : avec `VK_DRIVER_FILES` limité au pilote NVIDIA, la fenêtre s’affiche ; avec `WGPU_BACKEND=gl`, l’application s’arrête avec le code 1. pleamar choisit, lui, la carte indiquée par le compositeur.
+
+Non vérifié : session réelle (interdite par `CURSOR.md` §6) et machines à carte unique. Ce défaut documente précisément le risque #124 (versions iced et winit consignées) sans le corriger : une décision est nécessaire.
+
+### Registre, matrice et validateur
+
+- `docs/risks.json` : #58 et #102 sont reliés pour la première fois ; #153 et #177 reçoivent les tests du lanceur et du banc. Statut `partiellement_testee_en_session_jetable` ; 8 entrées liées au total.
+- `docs/support-matrix.json` : `layer_shell` × `kde_plasma` passe à `partial_nested_session`, avec versions, commande, scénarios (A1c, A1m, S1, S1c) et limites. `release_claim` reste `false` partout.
+- `scripts/validate_artifacts.py` accepte comme référence de test une fonction du banc shell. Il n’admet ce nouvel état de matrice qu’avec une preuve complète dont chaque scénario existe dans le banc. Contrôle sur une copie jetable : scénario absent, statut natif « valide », limites vides, preuve sans état partiel, fonction de banc inexistante et statut de risque « valide_nativement » sont chacun refusés (code 1).
+- Journal système : les deux essais exploratoires, faits avant `QT_FORCE_STDERR_LOGGING=1`, ont laissé six lignes du KWin imbriqué dans journald (nom du socket, PipeWire injoignable, une ligne de sonde, un avertissement de rendu), sans donnée personnelle.
+
+### Non fait dans cette passe
+
+- Session DRM réelle, Hyprland, denial et pleamar-wm ; échelles fractionnaires, hotplug, veille/reprise, plein écran, zone exclusive et panneaux Plasma.
+- Apparence et contenu des pages des Paramètres (aucune capture autorisée), clavier, focus et accessibilité, enregistrement depuis l’interface (aucune injection d’entrée autorisée), ouverture de System Settings.
+- Correction du choix de carte graphique des Paramètres et du code 0 en cas d’échec : décision attendue.
+- Raccordement de la cascade N1/N2 au lanceur et watchdog permanent (voir la passe 5).
+- Le banc de session n’est pas exécuté en CI : il exige KWin, une carte graphique et le binaire pleamar.
+
+### Rejeu final de la passe 6
+
+| Commande | Code |
+| --- | ---: |
+| `python3 scripts/validate_artifacts.py` (`risk_evidence_linked: 8`, `support_matrix_partial_nested_session: 1`) | 0 |
+| `python3 -m py_compile scripts/validate_artifacts.py` | 0 |
+| `bash -n` et `shellcheck` (0.11.0) sur `islansia.sh` et `scripts/session_jetable.sh` | 0 |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo test --workspace --locked` (116 réussis : 92 du noyau, 7 de la CLI, 17 du lanceur) | 0 |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 |
+| rustfmt, `cargo check`, Clippy et `cargo test` (6 réussis) de l’application Paramètres, `--locked` | 0 |
+| `pleamar --check island.plm` et `safe-mode.plm`, depuis `shell/` | 0 |
+| `scripts/session_jetable.sh` (77 réussis, 8 constats, 1 échec : B0) | 1 |
+
+Aucun fichier n’a été écrit dans les répertoires `HOME`/`XDG_*` isolés des commandes Cargo.
+
 ## Passe 5 — 2026-10-30 — étape B : cascade N1 et sortie N2
 
 Même machine, mêmes toolchains et même isolation. Aucune session graphique, aucun adaptateur natif réel, aucun pleamar lancé.

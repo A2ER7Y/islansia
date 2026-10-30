@@ -21,8 +21,8 @@ rust_edition = "2024"
 language_version = "0.4"
 license = "BSD-3-Clause"
 build_toolchain = "1.99.1"
-tested_target = "ultramarine_44_x86_64_check_sans_lancement"
-status = "construit_localement_scenes_validees_par_check_le_2026-10-30_luau_et_cycle_de_vie_non_testes"
+tested_target = "ultramarine_44_x86_64_kwin_6.7.5_imbrique_virtual"
+status = "check_puis_lancement_luau_et_cycle_de_vie_testes_en_session_jetable_le_2026-10-30_session_reelle_non_testee"
 
 [marea_plm]
 repository = "https://github.com/k4ditano/marea-plm.git"
@@ -44,6 +44,14 @@ support = "experimental_degrade"
 layer_shell = false
 schema_version = "non_resolu_10_ou_28_selon_code_epingle"
 status = "shell_externe_bloque_sans_layer_shell"
+
+[kde_plasma]
+tested_version = "6.7.5"
+kwin_version = "6.7.5"
+source = "paquets_ultramarine_44"
+reference_catalog = "6.8.2"
+test_mode = "kwin_wayland_virtual_imbrique_dbus_prive"
+status = "layer_shell_partiel_en_session_imbriquee_le_2026-10-30_session_drm_non_testee"
 
 [hyprland]
 requested_version = "0.56.2^61.git23118f9-1"
@@ -67,4 +75,5 @@ ci_toolchain = "1.65.0"
 local_toolchain = "1.65.0"
 toolchain_file = "rust-toolchain.toml"
 settings_lock_resolver = "cargo_1.99.1_msrv_fallback_puis_compilation_1.65.0"
-status = "workspace_teste_et_parametres_compiles_en_1.65.0_le_2026-10-30_interface_non_executee"
+settings_stack = "iced_0.7.0_iced_wgpu_0.8.0_wgpu_0.14.2_winit_0.27.5"
+status = "workspace_teste_parametres_lances_en_session_jetable_le_2026-10-30_gpu_hybride_non_resolu"

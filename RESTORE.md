@@ -6,6 +6,8 @@ Le noyau fournit des primitives de génération : identifiant unique, copie born
 
 Ces primitives ne constituent pas encore un watchdog complet validé sur une session graphique réelle. Elles ne restaurent jamais un snapshot BTRFS/snapper et ne remplacent pas les outils natifs du compositeur.
 
+Après un plantage, `./islansia.sh status` dit si l’instance enregistrée tourne encore. `./islansia.sh stop` retire un enregistrement périmé sans envoyer de signal ; `launch` le fait aussi avant de relancer. Ces cas ont été rejoués dans une session imbriquée jetable (`docs/VALIDATION.md`, passe 6), pas dans une session réelle.
+
 ## Cascade prévue
 
 ### N0 — redémarrage contrôlé

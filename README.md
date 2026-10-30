@@ -10,7 +10,7 @@ Le dépôt fournit :
 
 - un contrat `CompositorAdapter` et des mocks pour Hyprland, KDE Plasma/KWin, denial et pleamar-wm ;
 - des capacités `Available`, `Unavailable` et `Unknown`, sans succès fictif pour une capacité non sondée ;
-- 57 tests unitaires et de contrat dans les sources du workspace Rust principal ;
+- 116 tests dans le workspace Rust principal (92 du noyau, 7 de la CLI, 17 du lanceur avec un faux pleamar) et 6 tests d’arguments de l’application Paramètres ;
 - une configuration JSON v1, une migration v0 → v1, des valeurs par défaut confidentielles et une sauvegarde transactionnelle fichier temporaire + `fsync` + renommage ;
 - des générations candidates avec manifeste, inventaire SHA-256, contrôle de santé avant bascule et retour arrière logique ;
 - des primitives de supervision, géométrie, médias/MPRIS, paroles/LRCLIB, launcher, plugins/mods et filtrage de confidentialité ;
@@ -30,16 +30,22 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 # Contrôles des artefacts
 python3 scripts/validate_artifacts.py
 bash -n islansia.sh
-shellcheck islansia.sh
+shellcheck islansia.sh scripts/session_jetable.sh
 
 # Diagnostics, sans réécriture de configuration
 ./islansia.sh status
 ./islansia.sh detect
 ./islansia.sh check-config config/default.json
 ./islansia.sh doctor
+
+# Tests réels dans une session Wayland jetable : KWin imbriqué sans fenêtre,
+# bus D-Bus privé, aucune écriture hors d’un dossier temporaire
+ISLANSIA_PLEAMAR=/chemin/vers/pleamar scripts/session_jetable.sh
 ```
 
-`launch` exige un binaire pleamar déjà installé et valide la scène avec `pleamar --check` avant de la lancer. Il refuse les doubles shells détectés et n’installe rien. `stop` ne termine que le PID enregistré par ce lanceur après vérification de la ligne de commande.
+`launch` exige un binaire pleamar déjà installé, valide la scène avec `pleamar --check`, puis la lance depuis `shell/` avec `pleamar --scene island.plm --no-hud`. Il n’annonce `{"ready":true,"readiness_ms":N}` qu’une fois que la scène répond par IPC avec son PID et a composé une image ; sinon il l’arrête et sort avec le code 3. Il refuse avec le code 2 une instance déjà lancée et tout autre shell actif dans la même session : même affichage Wayland, même bus D-Bus, ou session impossible à établir. Un shell d’une autre session n’est pas un conflit. Il n’installe rien.
+
+`stop` ne vise que l’instance enregistrée, identifiée par son PID, son instant de démarrage, son dossier et sa scène : SIGTERM, puis SIGKILL après le délai de grâce. Un enregistrement périmé, après un plantage par exemple, est retiré sans envoyer de signal.
 
 Les commandes `install`, `update`, `plugins`, `mods` et `uninstall` refusent explicitement toute action tant que leurs parcours ne sont pas implémentés et testés.
 
@@ -49,10 +55,13 @@ L’application séparée se compile depuis `crates/islansia-settings` avec Rust
 
 ```bash
 cargo check --manifest-path crates/islansia-settings/Cargo.toml --locked
-cargo run --manifest-path crates/islansia-settings/Cargo.toml --locked -- --config /chemin/vers/config.json
+cargo test --manifest-path crates/islansia-settings/Cargo.toml --locked
+cargo run --manifest-path crates/islansia-settings/Cargo.toml --locked -- --config /chemin/vers/config.json --page general
 ```
 
-Aucun fichier n’est créé avant le bouton **Enregistrer**. Si une configuration existante est invalide, l’écriture est bloquée afin de préserver l’original. Les réglages natifs ne sont jamais écrits directement ; sur KDE détecté, l’interface propose seulement d’ouvrir System Settings.
+Seuls `--config FICHIER` et `--page general|privacy|compositor|advanced` sont acceptés ; un argument manquant, inconnu ou répété est refusé avec le code 2. Aucun fichier n’est créé avant le bouton **Enregistrer**. Si une configuration existante est invalide, l’écriture est bloquée afin de préserver l’original. Les réglages natifs ne sont jamais écrits directement ; sur KDE détecté, l’interface propose seulement d’ouvrir System Settings.
+
+Limite connue : sur une machine à deux cartes graphiques, l’application peut choisir une autre carte que le compositeur ; elle s’arrête alors sans fenêtre et avec le code 0. Voir `COMPATIBILITY.md`.
 
 ## Limites et sécurité
 

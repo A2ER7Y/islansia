@@ -153,7 +153,18 @@
           "url": "https://github.com/Alexays/Waybar/issues/4279"
         }
       ],
-      "implementation_evidence": "not_revalidated_by_this_repository"
+      "implementation_evidence": {
+        "status": "partiellement_testee_en_session_jetable",
+        "tests": [
+          "crates/islansia-cli/tests/launcher.rs::lancement_pret_puis_arret_propre",
+          "crates/islansia-cli/tests/launcher.rs::etat_pret_jamais_atteint_arrete_l_instance",
+          "crates/islansia-cli/tests/launcher.rs::plantage_avant_l_etat_pret",
+          "scripts/session_jetable.sh::scenario_nominal",
+          "scripts/session_jetable.sh::scenario_jamais_pret"
+        ],
+        "verified_on": "2026-10-30",
+        "limits": "« Prêt » = réponse IPC `hello` avec le PID et `describe` servi à la composition d’une image (format de pleamar 0.4.31) ; mesuré dans KWin 6.7.5 imbriqué (backend virtual), pas au login d’une session réelle ; la course au login de Waybar #4279 n’est pas reproduite."
+      }
     },
     {
       "id": 59,
@@ -1428,7 +1439,20 @@
           "url": "https://dbus.freedesktop.org/doc/dbus-specification.html#message-protocol-names"
         }
       ],
-      "implementation_evidence": "not_revalidated_by_this_repository"
+      "implementation_evidence": {
+        "status": "partiellement_testee_en_session_jetable",
+        "tests": [
+          "crates/islansia-cli/tests/launcher.rs::shell_d_une_autre_session_ignore",
+          "crates/islansia-cli/tests/launcher.rs::shell_partageant_le_bus_refuse",
+          "crates/islansia-cli/tests/launcher.rs::shell_de_la_meme_session_refuse",
+          "crates/islansia-cli/tests/launcher.rs::meme_affichage_designe_par_chemin_absolu_refuse",
+          "crates/islansia-cli/tests/launcher.rs::shell_sans_affichage_connu_refuse",
+          "scripts/session_jetable.sh::scenario_nominal",
+          "scripts/session_jetable.sh::scenario_autre_shell"
+        ],
+        "verified_on": "2026-10-30",
+        "limits": "Le lanceur compare l’affichage Wayland et le bus de session de l’environnement initial des processus nommés ; il n’interroge pas le propriétaire réel des noms D-Bus. Un environnement illisible ou incomplet compte comme un conflit ; la liste de shells reste partielle."
+      }
     },
     {
       "id": 103,
@@ -2195,16 +2219,20 @@
       "documentary_status": "Prévention",
       "sources": [],
       "implementation_evidence": {
-        "status": "partiellement_testee_hors_session",
+        "status": "partiellement_testee_en_session_jetable",
         "tests": [
           "crates/islansia-core/src/supervisor.rs::processus_manquant_tue_et_attend_l_autre",
           "crates/islansia-core/src/supervisor.rs::scene_morte_runtime_arrete_recolte_et_relance_apres_backoff",
           "crates/islansia-core/src/supervisor.rs::sigterm_ignore_puis_sigkill_apres_le_delai_de_grace",
           "crates/islansia-core/src/supervisor.rs::une_seule_paire_et_aucun_orphelin_a_la_fin",
-          "crates/islansia-core/src/supervisor.rs::echec_de_lancement_compte_comme_un_crash_et_arrete_le_runtime"
+          "crates/islansia-core/src/supervisor.rs::echec_de_lancement_compte_comme_un_crash_et_arrete_le_runtime",
+          "crates/islansia-cli/tests/launcher.rs::sigterm_ignore_puis_sigkill_apres_le_delai_de_grace",
+          "crates/islansia-cli/tests/launcher.rs::lanceur_interrompu_arrete_sa_scene",
+          "crates/islansia-cli/tests/launcher.rs::lanceur_tue_puis_arret_par_l_enregistrement",
+          "scripts/session_jetable.sh::scenario_lanceur_interrompu"
         ],
         "verified_on": "2026-10-30",
-        "limits": "Processus sleep sous Linux ; watchdog permanent, budget de relances et journal d’état non implémentés."
+        "limits": "Supervision testée avec des processus sleep ; lanceur testé avec un faux pleamar et dans KWin 6.7.5 imbriqué (arrêt de sa scène, SIGKILL après délai de grâce, aucun processus restant). Watchdog permanent, budget de relances et journal d’état non implémentés."
       }
     },
     {
@@ -2504,16 +2532,19 @@
       "documentary_status": "Prévention",
       "sources": [],
       "implementation_evidence": {
-        "status": "partiellement_testee_hors_session",
+        "status": "partiellement_testee_en_session_jetable",
         "tests": [
           "crates/islansia-core/src/error.rs::chemin_absolu_jamais_affiche",
           "crates/islansia-core/src/generation.rs::lien_symbolique_refuse_sans_chemin_absolu_dans_le_message",
           "crates/islansia-core/src/privacy.rs::rapport_filtre_chemins_secrets_titres_et_paroles",
           "crates/islansia-cli/tests/cli.rs::configurations_invalides_refusees_sans_chemin_dans_le_message",
-          "crates/islansia-cli/tests/cli.rs::detect_n_exporte_aucune_valeur_privee"
+          "crates/islansia-cli/tests/cli.rs::detect_n_exporte_aucune_valeur_privee",
+          "crates/islansia-cli/tests/launcher.rs::scene_tuee_sans_chemin_dans_les_messages",
+          "crates/islansia-settings/src/main.rs::argument_inconnu_ou_repete_refuse_sans_recopier_l_argument",
+          "scripts/session_jetable.sh::controle_chemins_personnels"
         ],
         "verified_on": "2026-10-30",
-        "limits": "Messages d’erreur, rapport filtré et CLI seulement ; arguments Polkit, presse-papiers et export Super+B réel non testés ; l’affichage Debug d’une erreur conserve le chemin complet."
+        "limits": "Messages d’erreur, rapport filtré, CLI, lanceur et journaux de pleamar et des Paramètres en session jetable seulement ; arguments Polkit, presse-papiers et export Super+B réel non testés ; l’affichage Debug d’une erreur conserve le chemin complet."
       }
     },
     {
