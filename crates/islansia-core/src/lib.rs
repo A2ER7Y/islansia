@@ -21,6 +21,7 @@ pub mod lyrics;
 pub mod media;
 pub mod plugin;
 pub mod privacy;
+pub mod safe_mode;
 pub mod supervisor;
 
 pub use error::{IslansiaError, Result};

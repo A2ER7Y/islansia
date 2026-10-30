@@ -193,6 +193,14 @@ impl GenerationStore {
     }
 
     pub fn rollback(&self) -> Result<CurrentPointer> {
+        self.rollback_with_health_check(|_| Ok(()))
+    }
+
+    /// Le health check reçoit le payload de la génération précédente avant la bascule.
+    pub fn rollback_with_health_check<F>(&self, mut health_check: F) -> Result<CurrentPointer>
+    where
+        F: FnMut(&Path) -> Result<()>,
+    {
         let current = self
             .current()?
             .ok_or_else(|| IslansiaError::InvalidState("aucune génération active".to_owned()))?;
@@ -206,6 +214,7 @@ impl GenerationStore {
                 .join("history")
                 .join(format!("{previous_id}.json")),
         )?;
+        health_check(&self.generation_dir(&previous_id)?.join("payload"))?;
         let pointer = CurrentPointer {
             format: 1,
             generation: previous_id,
@@ -214,6 +223,34 @@ impl GenerationStore {
         };
         write_json_atomic(&self.pointer_path(), &pointer)?;
         Ok(pointer)
+    }
+
+    /// Générations au manifeste et à l’inventaire valides, de la plus récente à la plus ancienne.
+    pub fn valid_generations(&self) -> Result<Vec<GenerationManifest>> {
+        let directory = self.generations();
+        if !directory.exists() {
+            return Ok(Vec::new());
+        }
+        let mut manifests = Vec::new();
+        for entry in std::fs::read_dir(&directory)? {
+            let entry = entry?;
+            let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if self.validate_generation(&id).is_err() {
+                continue;
+            }
+            manifests.push(read_json::<GenerationManifest>(
+                &self.generation_dir(&id)?.join("manifest.json"),
+            )?);
+        }
+        manifests.sort_by(|left, right| {
+            right
+                .created_at_unix
+                .cmp(&left.created_at_unix)
+                .then_with(|| right.generation.cmp(&left.generation))
+        });
+        Ok(manifests)
     }
 
     pub fn prune_staging(&self) -> Result<()> {
@@ -665,5 +702,54 @@ mod tests {
             store.current().unwrap().unwrap().generation,
             second.generation
         );
+    }
+
+    #[test]
+    fn rollback_soumet_le_payload_precedent_au_health_check() {
+        let source = source();
+        let root = tempfile::tempdir().unwrap();
+        let store = GenerationStore::new(root.path());
+        let first = store.stage(source.path(), components()).unwrap();
+        store.activate(&first.generation, |_| Ok(())).unwrap();
+        let second = store.stage(source.path(), components()).unwrap();
+        store.activate(&second.generation, |_| Ok(())).unwrap();
+        let expected = generation_path(root.path(), &first.generation, "payload");
+        let mut checked = Vec::new();
+        assert!(store
+            .rollback_with_health_check(|payload| {
+                checked.push(payload.to_path_buf());
+                Err(IslansiaError::HealthCheck("scène refusée".to_owned()))
+            })
+            .is_err());
+        assert_eq!(checked, vec![expected]);
+        assert_eq!(
+            store.current().unwrap().unwrap().generation,
+            second.generation
+        );
+        let pointer = store.rollback_with_health_check(|_| Ok(())).unwrap();
+        assert_eq!(pointer.generation, first.generation);
+    }
+
+    #[test]
+    fn generations_valides_sans_les_corrompues_de_la_plus_recente_a_l_ancienne() {
+        let source = source();
+        let root = tempfile::tempdir().unwrap();
+        let store = GenerationStore::new(root.path());
+        assert!(store.valid_generations().unwrap().is_empty());
+        let ids = (0..3)
+            .map(|_| store.stage(source.path(), components()).unwrap().generation)
+            .collect::<Vec<_>>();
+        std::fs::write(
+            generation_path(root.path(), &ids[1], "payload/config.json"),
+            "corrompu",
+        )
+        .unwrap();
+        let valid = store
+            .valid_generations()
+            .unwrap()
+            .into_iter()
+            .map(|manifest| manifest.generation)
+            .collect::<Vec<_>>();
+        assert_eq!(valid, vec![ids[2].clone(), ids[0].clone()]);
     }
 }
