@@ -342,6 +342,37 @@ ouvrir_parametres() {
 }
 visible() { if [[ $1 == absente ]]; then printf 'absente'; else printf 'visible'; fi; }
 empreinte() { sha256sum < "$1" | cut -d ' ' -f 1; }
+# « vendeur:périphérique » d’une carte PCI, au format de MESA_VK_DEVICE_SELECT.
+carte_pci() {
+    local vendeur peripherique
+    vendeur=$(< "/sys/bus/pci/devices/$1/vendor")
+    peripherique=$(< "/sys/bus/pci/devices/$1/device")
+    printf '%s:%s\n' "${vendeur#0x}" "${peripherique#0x}"
+}
+cartes_de_rendu() {
+    local noeud
+    for noeud in /sys/class/drm/renderD*; do basename "$(readlink -f "$noeud/device")"; done
+}
+ouvrir_avec_carte() {
+    local resultat
+    GPU_PARAMETRES=("MESA_VK_DEVICE_SELECT=$(carte_pci "$3")" MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE=1)
+    resultat=$(ouvrir_parametres "${1,,}" --config "$T/parametres/absente.json" --page general)
+    verifier "$1" "$2" "$4" "$(visible "${resultat%%$'\t'*}"), code ${resultat##*$'\t'}"
+}
+# Carte du compositeur imbriqué selon pleamar (A1), puis une autre carte si la machine en a une.
+scenarios_carte_graphique() {
+    local compositeur autre
+    compositeur=$(grep -o 'paints on the card at [0-9a-f:.]*' "$T/journal/a1.out" | head -n 1 || true)
+    compositeur=${compositeur##* }
+    autre=$(cartes_de_rendu | grep -vxF -- "$compositeur" | head -n 1 || true)
+    if [[ -z $compositeur || -z $autre ]]; then
+        consigner B6 "Carte imposée qui n’affiche pas l’écran" constat "une seule carte de rendu : non applicable" info
+        return
+    fi
+    ouvrir_avec_carte B6 "Carte imposée qui n’affiche pas l’écran ($(carte_pci "$autre")) : échec signalé" "$autre" "absente, code 1"
+    contient B6b "Message d’échec de l’application" "la fenêtre s’est fermée sans demande de fermeture" "$T/journal/b6.err"
+    ouvrir_avec_carte B7 "Carte du compositeur imposée explicitement ($(carte_pci "$compositeur"))" "$compositeur" "visible, code 0"
+}
 
 scenarios_parametres() {
     local dossier="$T/parametres" page resultat fenetre code fichier avant mode
@@ -349,8 +380,9 @@ scenarios_parametres() {
     GPU_PARAMETRES=()
     resultat=$(ouvrir_parametres b0 --config "$dossier/absente.json" --page general)
     fenetre=${resultat%%$'\t'*} code=${resultat##*$'\t'}
-    verifier B0 "Paramètres sans choix de carte graphique : fenêtre puis fermeture" "visible, code 0" "$(visible "$fenetre"), code $code"
-    consigner B0b "Première erreur de l’application sans choix de carte" constat "$(head -n 1 "$T/journal/b0.err")" info
+    verifier B0 "Paramètres sans variable de carte (choix automatique) : fenêtre puis fermeture" "visible, code 0" "$(visible "$fenetre"), code $code"
+    consigner B0b "Sortie d’erreur de l’application" constat "$(head -n 1 "$T/journal/b0.err")" info
+    scenarios_carte_graphique
     IFS=' ' read -r -a GPU_PARAMETRES <<< "${ISLANSIA_SETTINGS_ENV:-}"
     consigner B0c "Variables imposées à l’application pour les scénarios suivants" constat "${ISLANSIA_SETTINGS_ENV:-aucune}" info
     for page in general privacy compositor advanced; do

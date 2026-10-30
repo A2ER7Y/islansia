@@ -1,16 +1,26 @@
 #![forbid(unsafe_code)]
 
 use iced::widget::{button, checkbox, column, container, row, scrollable, text, Column};
-use iced::{executor, Application, Command, Element, Length, Settings, Theme};
+use iced::{
+    executor, subscription, window, Application, Command, Element, Event, Length, Settings,
+    Subscription, Theme,
+};
 use islansia_core::capability::{CompositorKind, ALL_CAPABILITIES};
 use islansia_core::config::IslansiaConfig;
 use islansia_core::detection::DetectionReport;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command as ProcessCommand;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const USAGE: &str =
     "usage : islansia-settings [--config FICHIER] [--page general|privacy|compositor|advanced]";
+const CARTE_DU_COMPOSITEUR: &str = "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE";
+
+/// Une fermeture sans cette demande vient d’un affichage perdu, pas de l’utilisateur.
+static FERMETURE_DEMANDEE: AtomicBool = AtomicBool::new(false);
+/// La variable posée ici n’est pas transmise aux programmes que l’application lance.
+static CARTE_IMPOSEE_ICI: AtomicBool = AtomicBool::new(false);
 
 fn main() -> iced::Result {
     let flags = match Flags::parse(std::env::args_os().skip(1)) {
@@ -24,7 +34,31 @@ fn main() -> iced::Result {
             std::process::exit(2);
         }
     };
-    SettingsApp::run(Settings::with_flags(flags))
+    if choisir_la_carte_du_compositeur(|nom| std::env::var_os(nom)) {
+        std::env::set_var(CARTE_DU_COMPOSITEUR, "1");
+        CARTE_IMPOSEE_ICI.store(true, Ordering::SeqCst);
+    }
+    let resultat = SettingsApp::run(Settings {
+        exit_on_close_request: false,
+        ..Settings::with_flags(flags)
+    });
+    if resultat.is_ok() && !FERMETURE_DEMANDEE.load(Ordering::SeqCst) {
+        eprintln!(
+            "islansia-settings: la fenêtre s’est fermée sans demande de fermeture : l’affichage a \
+             échoué ou le compositeur s’est arrêté. Cause fréquente : une carte graphique autre \
+             que celle qui affiche l’écran."
+        );
+        std::process::exit(1);
+    }
+    resultat
+}
+
+/// iced 0.7 prend la carte « économe » : sur une machine à deux cartes, ce n’est pas forcément
+/// celle du compositeur, qui refuse alors les images. La couche Vulkan de sélection de Mesa
+/// n’expose plus que la carte de l’écran ; sans cette couche, la variable reste sans effet.
+/// Un choix explicite de l’utilisateur (`MESA_VK_DEVICE_SELECT*`) est respecté.
+fn choisir_la_carte_du_compositeur(variable: impl Fn(&str) -> Option<OsString>) -> bool {
+    variable("MESA_VK_DEVICE_SELECT").is_none() && variable(CARTE_DU_COMPOSITEUR).is_none()
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -98,6 +132,7 @@ enum Message {
     ResetGeometry,
     Save,
     OpenKdeSettings,
+    CloseRequested,
 }
 
 struct SettingsApp {
@@ -193,7 +228,11 @@ impl Application for SettingsApp {
             }
             Message::OpenKdeSettings => {
                 if self.detection.compositor == CompositorKind::KdePlasma {
-                    self.status = match ProcessCommand::new("systemsettings").spawn() {
+                    let mut system_settings = ProcessCommand::new("systemsettings");
+                    if CARTE_IMPOSEE_ICI.load(Ordering::SeqCst) {
+                        system_settings.env_remove(CARTE_DU_COMPOSITEUR);
+                    }
+                    self.status = match system_settings.spawn() {
                         Ok(_) => {
                             "Paramètres natifs KDE demandés, sans écriture par Islansia.".to_owned()
                         }
@@ -201,8 +240,19 @@ impl Application for SettingsApp {
                     };
                 }
             }
+            Message::CloseRequested => {
+                FERMETURE_DEMANDEE.store(true, Ordering::SeqCst);
+                return window::close();
+            }
         }
         Command::none()
+    }
+
+    fn subscription(&self) -> Subscription<Self::Message> {
+        subscription::events_with(|event, _| match event {
+            Event::Window(window::Event::CloseRequested) => Some(Message::CloseRequested),
+            _ => None,
+        })
     }
 
     fn view(&self) -> Element<'_, Self::Message> {
@@ -378,9 +428,19 @@ fn default_config_path() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{Flags, Page};
+    use super::{choisir_la_carte_du_compositeur, Flags, Page, CARTE_DU_COMPOSITEUR};
     use std::ffi::OsString;
     use std::path::PathBuf;
+
+    #[test]
+    fn carte_du_compositeur_sauf_choix_explicite() {
+        assert!(choisir_la_carte_du_compositeur(|_| None));
+        for variable in ["MESA_VK_DEVICE_SELECT", CARTE_DU_COMPOSITEUR] {
+            assert!(!choisir_la_carte_du_compositeur(|nom| {
+                (nom == variable).then(|| OsString::from("10de:2f04"))
+            }));
+        }
+    }
 
     fn analyser(arguments: &[&str]) -> Result<Flags, String> {
         Flags::parse(arguments.iter().map(OsString::from))
