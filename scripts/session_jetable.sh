@@ -4,16 +4,18 @@
 # HOME, XDG_* et XDG_RUNTIME_DIR temporaires. Rien n’est installé ; rien n’est écrit hors du
 # dossier temporaire, supprimé à la fin sauf avec --garder.
 #
-# Usage : ISLANSIA_PLEAMAR=/chemin/pleamar scripts/session_jetable.sh [--garder]
+# Usage : ISLANSIA_PLEAMAR=/chemin/pleamar scripts/session_jetable.sh [--garder] [--captures DOSSIER]
 # ISLANSIA_CLI et ISLANSIA_SETTINGS désignent les binaires compilés s’ils ne sont pas dans
 # ${CARGO_TARGET_DIR:-target}/debug. ISLANSIA_SETTINGS_ENV (« VARIABLE=valeur … ») n’est
 # transmis qu’à l’application Paramètres, après le scénario B0 qui s’en passe toujours.
+# Aucune capture sans --captures : Spectacle tourne alors dans la session jetable et ne voit
+# que son KWin imbriqué, jamais l’écran réel.
 set -euo pipefail
 IFS=$'\n\t'
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 SELF="$ROOT/scripts/session_jetable.sh"
 TITRE_PARAMETRES='Islansia — Paramètres'
-T='' MODE='' LANCEUR='' CODE='' GARDER=0
+T='' MODE='' LANCEUR='' CODE='' GARDER=0 CAPTURES='' CAPTURE_PARAMETRES=''
 GPU_PARAMETRES=()
 
 fail() { printf 'session_jetable: %s\n' "$1" >&2; exit 2; }
@@ -97,6 +99,22 @@ for (var i = 0; i < liste.length; ++i) {
 EOF
     kwin_script "$T/tmp/$etiquette.js" "$etiquette" || true
 }
+# Capture de l’écran du KWin imbriqué, recadrée sur GÉOMÉTRIE (« LxH+X+Y ») si elle est donnée.
+capturer() {
+    [[ -n ${ISLANSIA_CAPTURES:-} ]] || return 0
+    local nom=$1 geometrie=${2:-}
+    sleep 0.5
+    if ! spectacle -b -n -f -o "$T/tmp/$nom.png" > "$T/journal/capture-$nom.log" 2>&1; then
+        consigner "K-$nom" "Capture $nom" capturée "échec de Spectacle" ECHEC
+        return 0
+    fi
+    if [[ -n $geometrie ]]; then
+        magick "$T/tmp/$nom.png" -crop "$geometrie" +repage "$ISLANSIA_CAPTURES/$nom.png"
+    else
+        cp -- "$T/tmp/$nom.png" "$ISLANSIA_CAPTURES/$nom.png"
+    fi
+    consigner "K-$nom" "Capture $nom (session jetable seulement)" capturée "$nom.png ${geometrie:-écran entier}" ok
+}
 lanceur() { "$ROOT/islansia.sh" "$@"; }
 lancer_depuis() {
     local racine=$1 nom=$2
@@ -162,6 +180,7 @@ scenario_nominal() {
     verifier A1b "status pendant l’exécution" '{"recorded_running":true}' "$(lanceur status)"
     surfaces=$(kwin_fenetres | grep '^pleamar|' | sort | tr '\n' ' ')
     verifier A1c "Surface layer-shell vue par KWin (classe|titre|x|y|l|h|sortie)" 'pleamar||0|0|1920|128|Virtual-0 ' "$surfaces"
+    capturer ile-compacte 800x140+560+0
     premier=$(grep -o 'first frame [0-9]* ms after starting' "$T/journal/a1.out" | head -1 || true)
     if [[ -n $premier ]]; then consigner A1d "Première image annoncée par pleamar" présente "$premier" ok
     else consigner A1d "Première image annoncée par pleamar" présente absente ECHEC; fi
@@ -173,6 +192,7 @@ scenario_nominal() {
         consigner A1f "Gestionnaire Luau exécuté après « emit toggle »" "journal « island expanded: true »" absent ECHEC
     fi
     verifier A1g "Fait expanded après toggle" true "$(pleamar --say island 'get expanded' 2>/dev/null)"
+    capturer ile-etendue 800x140+560+0
     verifier A1h "stop" '{"stopped":true}' "$(lanceur stop)"
     fin_de "$LANCEUR"
     verifier A1i "Code de sortie du lanceur après stop" 0 "$CODE"
@@ -336,7 +356,16 @@ ouvrir_parametres() {
     pid=$!
     attendre 20000 fenetre_ou_fin "$pid" || true
     fenetre=$(fenetre_parametres)
-    if [[ -n $fenetre ]]; then kwin_fermer "$TITRE_PARAMETRES"; else fenetre=absente; fi
+    if [[ -n $fenetre ]]; then
+        if [[ -n $CAPTURE_PARAMETRES ]]; then
+            local x y largeur hauteur
+            IFS='|' read -r _ _ x y largeur hauteur _ <<< "$fenetre"
+            capturer "$CAPTURE_PARAMETRES" "${largeur}x${hauteur}+${x}+${y}"
+        fi
+        kwin_fermer "$TITRE_PARAMETRES"
+    else
+        fenetre=absente
+    fi
     fin_de "$pid"
     printf '%s\t%s\n' "$fenetre" "$CODE"
 }
@@ -386,7 +415,9 @@ scenarios_parametres() {
     IFS=' ' read -r -a GPU_PARAMETRES <<< "${ISLANSIA_SETTINGS_ENV:-}"
     consigner B0c "Variables imposées à l’application pour les scénarios suivants" constat "${ISLANSIA_SETTINGS_ENV:-aucune}" info
     for page in general privacy compositor advanced; do
+        CAPTURE_PARAMETRES="parametres-$page"
         resultat=$(ouvrir_parametres "b1-$page" --config "$dossier/absente.json" --page "$page")
+        CAPTURE_PARAMETRES=''
         fenetre=${resultat%%$'\t'*} code=${resultat##*$'\t'}
         verifier "B1-$page" "Paramètres --page $page, configuration absente : fenêtre puis fermeture" "visible, code 0" "$(visible "$fenetre"), code $code"
         verifier "B1-$page-f" "Configuration absente : aucun fichier créé" absent "$( [[ -e $dossier/absente.json ]] && echo présent || echo absent)"
@@ -401,7 +432,9 @@ scenarios_parametres() {
     for fichier in valide tronquee champ_inconnu schema_futur lecture_seule; do
         avant=$(empreinte "$dossier/$fichier.json")
         mode=$(stat -c %a "$dossier/$fichier.json")
+        if [[ $fichier == tronquee ]]; then CAPTURE_PARAMETRES=parametres-configuration-invalide; fi
         resultat=$(ouvrir_parametres "b2-$fichier" --config "$dossier/$fichier.json" --page general)
+        CAPTURE_PARAMETRES=''
         fenetre=${resultat%%$'\t'*} code=${resultat##*$'\t'}
         verifier "B2-$fichier" "Configuration $fichier : fenêtre puis fermeture" "visible, code 0" "$(visible "$fenetre"), code $code"
         verifier "B2-$fichier-f" "Configuration $fichier : contenu et mode inchangés" "$avant $mode" "$(empreinte "$dossier/$fichier.json") $(stat -c %a "$dossier/$fichier.json")"
@@ -430,6 +463,7 @@ scenario_deux_sorties() {
     if ! attendre 20000 pret s1; then echec_pret S1 "Deux sorties" s1; return; fi
     surfaces=$(kwin_fenetres | grep '^pleamar|' | sort)
     verifier S1 "Une surface par écran (screens: each), deux sorties virtuelles" 2 "$(grep -c '|1920|128|Virtual-' <<< "$surfaces" || true)"
+    capturer ile-deux-sorties 3840x140+0+0
     consigner S1b "Surfaces vues par KWin" constat "$(tr '\n' ' ' <<< "$surfaces")" info
     panneaux=$(pleamar --say island describe 2>/dev/null | grep -c 'panel 1920×128' || true)
     verifier S1c "Panneaux composés selon pleamar" 2 "$panneaux"
@@ -488,7 +522,7 @@ session() {
         LANG=C.UTF-8 XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland \
         QT_FORCE_STDERR_LOGGING=1 QT_LOGGING_RULES='kwin_scripting.debug=true;js.debug=true;qml.debug=true' \
         ISLANSIA_CLI="$CLI" ISLANSIA_SETTINGS="$SETTINGS" ISLANSIA_VRAI_HOME="$HOME" \
-        ISLANSIA_SETTINGS_ENV="${ISLANSIA_SETTINGS_ENV:-}" \
+        ISLANSIA_SETTINGS_ENV="${ISLANSIA_SETTINGS_ENV:-}" ISLANSIA_CAPTURES="$CAPTURES" \
         timeout 900 dbus-run-session --config-file="$T/bus.conf" -- \
         kwin_wayland --virtual --socket islansia-session --width 1920 --height 1080 \
         --output-count "$sorties" --no-lockscreen --no-global-shortcuts --no-kactivities \
@@ -503,12 +537,26 @@ nettoyer() {
 }
 dehors() {
     local pleamar=${ISLANSIA_PLEAMAR:-} version attendue outil restes echecs
-    if [[ ${1:-} == --garder ]]; then GARDER=1; fi
+    while (( $# )); do
+        case $1 in
+            --garder) GARDER=1 ;;
+            --captures) [[ -n ${2:-} ]] || fail "--captures exige un dossier."; CAPTURES=$2; shift ;;
+            *) fail "argument inconnu ; voir l’en-tête du script." ;;
+        esac
+        shift
+    done
     [[ -n $pleamar && -x $pleamar ]] || fail "ISLANSIA_PLEAMAR doit désigner le binaire pleamar épinglé."
     [[ -x $CLI && -x $SETTINGS ]] || fail "compilez d’abord la CLI et l’application Paramètres."
     for outil in kwin_wayland dbus-run-session gdbus pgrep timeout sha256sum column; do
         command -v "$outil" >/dev/null 2>&1 || fail "$outil absent ; rien ne sera installé."
     done
+    if [[ -n $CAPTURES ]]; then
+        for outil in spectacle magick; do
+            command -v "$outil" >/dev/null 2>&1 || fail "$outil absent : captures impossibles ; rien ne sera installé."
+        done
+        mkdir -p -- "$CAPTURES"
+        CAPTURES=$(cd -- "$CAPTURES" && pwd -P)
+    fi
     version=$("$pleamar" --version)
     attendue=$(sed -n '/^\[pleamar\]/,/^\[/s/^runtime_version = "\(.*\)"$/\1/p' "$ROOT/versions.lock")
     [[ -n $attendue && $version == "pleamar $attendue · "* ]] || fail "pleamar inattendu : $version"
