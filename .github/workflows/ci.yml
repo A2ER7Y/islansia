@@ -35,3 +35,47 @@ jobs:
         run: python3 -m pip install --requirement requirements-dev.txt
       - name: Valider les artefacts sans session graphique
         run: python3 scripts/validate_artifacts.py
+
+  parametres:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.65.0
+          components: clippy, rustfmt
+      - name: Installer les en-têtes système de l’application Paramètres
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends pkg-config libfontconfig-dev libfreetype-dev libexpat1-dev
+      - name: Vérifier le formatage
+        run: rustfmt --edition 2021 --check crates/islansia-settings/src/main.rs
+      - name: Compiler avec le verrou de l’application
+        run: cargo check --manifest-path crates/islansia-settings/Cargo.toml --locked
+      - name: Refuser les avertissements Clippy
+        run: cargo clippy --manifest-path crates/islansia-settings/Cargo.toml --locked --all-targets -- -D warnings
+
+  scenes-pleamar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Installer les en-têtes système de pleamar
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends pkg-config g++ libxkbcommon-dev libpam0g-dev
+      - name: Construire pleamar au commit de versions.lock
+        run: |
+          read -r repository commit < <(python3 -c 'import tomllib; p = tomllib.load(open("versions.lock", "rb"))["pleamar"]; print(p["repository"], p["commit"])')
+          git init --quiet "$RUNNER_TEMP/pleamar"
+          cd "$RUNNER_TEMP/pleamar" || exit 1
+          git fetch --quiet --depth 1 "$repository" "$commit"
+          git checkout --quiet FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$commit"
+          cargo build --release --locked
+      - name: Valider les scènes avec ce binaire
+        run: |
+          pleamar="$RUNNER_TEMP/pleamar/target/release/pleamar"
+          "$pleamar" --version
+          "$pleamar" --check shell/island.plm
+          "$pleamar" --check shell/safe-mode.plm
