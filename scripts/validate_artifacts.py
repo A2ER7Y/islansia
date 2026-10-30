@@ -6,11 +6,13 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import re
 import tomllib
 
 from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parent.parent
+EVIDENCE_STATUSES = {"logique_testee_hors_session", "partiellement_testee_hors_session"}
 
 
 def load_json(relative: str):
@@ -70,10 +72,22 @@ def main() -> None:
     assert len(entries) == 180
     assert sorted(ids) == list(range(1, 181))
     assert len(set(ids)) == 180
-    assert all(
-        entry["implementation_evidence"] == "not_revalidated_by_this_repository"
-        for entry in entries
-    )
+    linked_evidence = 0
+    for entry in entries:
+        evidence = entry["implementation_evidence"]
+        if evidence == "not_revalidated_by_this_repository":
+            continue
+        assert evidence["status"] in EVIDENCE_STATUSES, entry["id"]
+        assert evidence["limits"].strip(), entry["id"]
+        assert evidence["verified_on"], entry["id"]
+        assert evidence["tests"], entry["id"]
+        for reference in evidence["tests"]:
+            relative, _, name = reference.partition("::")
+            source = (ROOT / relative).read_text(encoding="utf-8")
+            assert re.search(rf"\bfn {re.escape(name)}\(", source), (
+                f"test introuvable pour le risque {entry['id']} : {reference}"
+            )
+        linked_evidence += 1
 
     matrix = load_json("docs/support-matrix.json")["entries"]
     assert len(matrix) == 16
@@ -123,6 +137,7 @@ def main() -> None:
         "schema": "valid",
         "output_policies": 4,
         "risk_ids": len(entries),
+        "risk_evidence_linked": linked_evidence,
         "support_matrix_rows": len(matrix),
         "native_release_claims": 0,
         "cargo_lock_direct_pins": "present",

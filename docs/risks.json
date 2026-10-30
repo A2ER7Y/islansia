@@ -264,7 +264,17 @@
       "mitigation": "Superviseur avec backoff : 3 crashs/30 s = abandon + Safe Mode",
       "documentary_status": "Prévention (architecture)",
       "sources": [],
-      "implementation_evidence": "not_revalidated_by_this_repository"
+      "implementation_evidence": {
+        "status": "partiellement_testee_hors_session",
+        "tests": [
+          "crates/islansia-core/src/supervisor.rs::trois_crashs_en_trente_secondes_passent_a_n1",
+          "crates/islansia-core/src/supervisor.rs::fenetre_de_crash_bornee_et_backoff_borne",
+          "crates/islansia-core/src/supervisor.rs::le_redemarrage_attend_l_echeance_du_backoff",
+          "crates/islansia-core/src/supervisor.rs::trois_crashs_rapides_arretent_les_relances_en_n1_puis_n2"
+        ],
+        "verified_on": "2026-10-30",
+        "limits": "Backoff et passage en N1 testés avec un simulateur et des processus sleep ; le Safe Mode lui-même, pleamar et la session graphique ne sont pas testés."
+      }
     },
     {
       "id": 28,
@@ -2141,7 +2151,20 @@
       "mitigation": "Manifeste de génération commun, écriture temporaire, validation complète puis publication d’un seul pointeur ; rollback de l’ensemble.",
       "documentary_status": "Prévention",
       "sources": [],
-      "implementation_evidence": "not_revalidated_by_this_repository"
+      "implementation_evidence": {
+        "status": "logique_testee_hors_session",
+        "tests": [
+          "crates/islansia-core/src/generation.rs::activation_apres_hash_et_health_check",
+          "crates/islansia-core/src/generation.rs::echec_health_check_ne_change_pas_la_generation_active",
+          "crates/islansia-core/src/generation.rs::rollback_de_l_ensemble",
+          "crates/islansia-core/src/generation.rs::manifeste_tronque_refuse_l_activation_avant_le_health_check",
+          "crates/islansia-core/src/generation.rs::temporaire_orphelin_avant_renommage_ne_bloque_pas_la_bascule",
+          "crates/islansia-core/src/generation.rs::pointeur_tronque_refuse_sans_faux_succes",
+          "crates/islansia-core/src/atomic.rs::disque_plein_simule_preserve_la_cible_et_retire_le_temporaire"
+        ],
+        "verified_on": "2026-10-30",
+        "limits": "Répertoires temporaires et charges factices ; aucune génération réelle de shell, services et thèmes ; coupure de courant non simulée."
+      }
     },
     {
       "id": 153,
@@ -2149,7 +2172,18 @@
       "mitigation": "Trois crashs en 30 s → N1, backoff, nettoyage des enfants, budget de relances et journal d’état ; ne pas relancer le compositeur à la place de l’utilisateur.",
       "documentary_status": "Prévention",
       "sources": [],
-      "implementation_evidence": "not_revalidated_by_this_repository"
+      "implementation_evidence": {
+        "status": "partiellement_testee_hors_session",
+        "tests": [
+          "crates/islansia-core/src/supervisor.rs::processus_manquant_tue_et_attend_l_autre",
+          "crates/islansia-core/src/supervisor.rs::scene_morte_runtime_arrete_recolte_et_relance_apres_backoff",
+          "crates/islansia-core/src/supervisor.rs::sigterm_ignore_puis_sigkill_apres_le_delai_de_grace",
+          "crates/islansia-core/src/supervisor.rs::une_seule_paire_et_aucun_orphelin_a_la_fin",
+          "crates/islansia-core/src/supervisor.rs::echec_de_lancement_compte_comme_un_crash_et_arrete_le_runtime"
+        ],
+        "verified_on": "2026-10-30",
+        "limits": "Processus sleep sous Linux ; watchdog permanent, budget de relances et journal d’état non implémentés."
+      }
     },
     {
       "id": 154,
@@ -2447,7 +2481,18 @@
       "mitigation": "Redaction au collecteur et à l’export, liste d’autorisation des champs, aucun secret dans les logs, rapport filtré par défaut.",
       "documentary_status": "Prévention",
       "sources": [],
-      "implementation_evidence": "not_revalidated_by_this_repository"
+      "implementation_evidence": {
+        "status": "partiellement_testee_hors_session",
+        "tests": [
+          "crates/islansia-core/src/error.rs::chemin_absolu_jamais_affiche",
+          "crates/islansia-core/src/generation.rs::lien_symbolique_refuse_sans_chemin_absolu_dans_le_message",
+          "crates/islansia-core/src/privacy.rs::rapport_filtre_chemins_secrets_titres_et_paroles",
+          "crates/islansia-cli/tests/cli.rs::configurations_invalides_refusees_sans_chemin_dans_le_message",
+          "crates/islansia-cli/tests/cli.rs::detect_n_exporte_aucune_valeur_privee"
+        ],
+        "verified_on": "2026-10-30",
+        "limits": "Messages d’erreur, rapport filtré et CLI seulement ; arguments Polkit, presse-papiers et export Super+B réel non testés ; l’affichage Debug d’une erreur conserve le chemin complet."
+      }
     },
     {
       "id": 178,

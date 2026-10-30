@@ -2,6 +2,84 @@
 
 Rapport cumulatif du socle Islansia. Il ne constitue pas une release candidate et ne certifie aucune cible native. Chaque passe est datée ; une passe ultérieure ne lève une limite d’une passe précédente qu’avec une preuve rejouée sur l’arbre concerné.
 
+## Passe 4 — 2026-10-30 — étape B : filets de sécurité hors session graphique
+
+Même machine, mêmes toolchains et même isolation que les passes 2 et 3. Aucune session graphique, aucun pleamar lancé, aucune configuration réelle touchée.
+
+### Défauts trouvés et corrigés
+
+Chaque défaut a reçu un test de régression. Les quatre premiers tests ont d’abord été exécutés sur le code d’avant correction, dans un worktree git jetable : ils y échouent tous, ce qui démontre le défaut.
+
+| Défaut | Effet observé sur l’ancien code | Correction | Tests |
+| --- | --- | --- | --- |
+| Temporaire de configuration nommé par le seul PID et ouvert en `create_new` | Après un crash puis réutilisation du PID, chaque enregistrement échoue : `File exists (os error 17)` | Module `atomic` commun : nom unique (PID, compteur, nanosecondes) | `config::temporaire_orphelin_d_un_crash_ne_bloque_pas_l_enregistrement`, `atomic::temporaire_orphelin_d_un_ancien_processus_ne_bloque_pas` |
+| Même défaut pour `current.json` et l’historique des générations | Bascule de génération impossible : `os error 17` | Même module | `generation::temporaire_orphelin_avant_renommage_ne_bloque_pas_la_bascule` |
+| Chemin source absolu dans `UnsafePath` | Message `chemin refusé: /tmp/…/shell/secret` | Chemin relatif à la source ; l’affichage de `UnsafePath` masque tout chemin absolu | `generation::lien_symbolique_refuse_sans_chemin_absolu_dans_le_message`, `error::chemin_absolu_jamais_affiche` |
+| Staging partiel conservé après un échec | Un dossier restait dans `staging/` | `stage()` supprime son dossier partiel | `generation::echec_de_staging_nettoie_le_dossier_partiel` |
+| Temporaire conservé quand l’écriture ou `fsync` échoue | L’écriture suivante échouait aussi, même après libération d’espace (lecture du code ; pas de point d’injection dans l’ancien code) | Retrait du temporaire sur toute erreur | `atomic::disque_plein_simule_preserve_la_cible_et_retire_le_temporaire` |
+
+Le module `atomic` conserve les invariants de `CURSOR.md` §9 : temporaire en mode 0600, `fsync`, renommage, puis `fsync` du répertoire. Les temporaires orphelins d’autres processus ne sont jamais supprimés automatiquement.
+
+### Fault injection sur les générations
+
+Sans correction nécessaire, ces scénarios ont reçu des tests :
+
+- pointeur `current.json` tronqué : `current`, `activate`, `stage` et `rollback` renvoient une erreur typée et le pointeur reste octet pour octet identique ;
+- manifeste tronqué : activation refusée avant même l’appel du health check ;
+- lien symbolique introduit dans le payload après staging, et chemin traversant écrit dans le manifeste : refusés ;
+- permission refusée sur `generations/` : pointeur et staging intacts. Ce test n’a pas d’effet quand il est exécuté en root ;
+- staging interrompu par un crash : nettoyé par `prune_staging`, génération active intacte ;
+- rollback sans fichier d’historique : refusé, pointeur inchangé.
+
+Disque plein : simulé en injectant une erreur `ENOSPC` après une écriture partielle, pas sur un vrai système de fichiers plein. Coupure de courant : non simulée.
+
+Comportement à retenir : un pointeur corrompu bloque toute bascule. C’est un refus conservateur, sans faux succès ; la cascade N1 devra savoir retrouver la dernière génération valide sans s’appuyer sur ce pointeur.
+
+### Contrôle réel des processus
+
+- `ChildProcesses` implémente `ProcessControl` : une seule paire runtime/scène, programmes lancés sans shell, SIGTERM puis SIGKILL après un délai de grâce, enfants toujours récoltés. Seuls des enfants non encore récoltés reçoivent un signal, si bien qu’aucun PID réutilisé ne peut être visé. La destruction de l’objet arrête la paire.
+- `Supervisor` : aucun `start_pair` avant l’échéance du backoff, un lancement raté compte comme un crash, plus aucune relance après N1 ou N2.
+- SIGTERM sans code `unsafe` (le crate interdit `unsafe`) grâce à `rustix` 0.38 (fonctionnalité `process`). La dépendance est déclarée `0.38.21` au sens de Cargo (0.38.21 ou une 0.38 plus récente) : le verrou du workspace garde 0.38.21 avec `libc` 0.2.155, le verrou Paramètres utilise 0.38.44 qu’il contenait déjà. Un pin exact `=0.38.44` aurait imposé `libc` 0.2.191, qui exige Rust 1.65, au noyau qui déclare Rust 1.63 ; un pin exact `=0.38.21` était incompatible avec le graphe Paramètres.
+
+Tests : trois avec un simulateur à horloge déterministe, quatre avec de vrais processus (`sleep`, `sh`) exécutés en série. Après chaque scénario réel, la lecture de `/proc` confirme qu’il ne reste aucun enfant direct, ni vivant ni zombie :
+
+- scène morte : runtime arrêté et récolté, attente du backoff, relance à l’échéance ;
+- échec de lancement de la scène : runtime arrêté et récolté, message d’erreur sans chemin ;
+- SIGTERM ignoré : SIGKILL après le délai de grâce de 300 ms ;
+- deuxième lancement du même rôle refusé, aucun orphelin à la fin.
+
+`cargo test -p islansia-core --locked supervisor`, exécuté 20 fois de suite : 20 réussites, aucun processus `sleep` restant.
+
+Une régression introduite pendant cette passe a été détectée par le rejeu complet : la première déclaration de `rustix` rendait le verrou Paramètres incomplet (`cargo check --locked`, code 101). Elle est corrigée par la déclaration décrite ci-dessus.
+
+### Registre des risques
+
+Les entrées #27, #152, #153 et #177 de `docs/risks.json` sont désormais reliées à des tests, avec un statut `logique_testee_hors_session` (#152) ou `partiellement_testee_hors_session` (#27, #153, #177), une date et leurs limites. Les 176 autres entrées restent `not_revalidated_by_this_repository`.
+
+`scripts/validate_artifacts.py` vérifie qu’une preuve liée a un statut autorisé, des limites non vides, une date, et que chaque test cité existe dans le fichier indiqué. Contrôle sur une copie jetable : un test inexistant, un statut `valide_nativement` et des limites vides sont chacun refusés (code 1).
+
+### Non fait dans cette passe
+
+- Exécution de la cascade N1 (restauration de la configuration préexistante, dernière génération valide, puis marea-plm) : seul le choix de route (`fallback_route`) existe et est testé.
+- Sortie TTY N2 : seule l’action renvoyée est testée ; aucun snapshot n’existe ni n’est déclenché.
+- Watchdog permanent, budget de relances et journal d’état ; filtrage des journaux de crash au-delà des tests existants du rapport filtré.
+- Prise en compte de la relance automatique de pleamar quand son binaire change (`PLEAMAR_NO_RELAUNCH`).
+- Tests avec pleamar et en session graphique jetable.
+
+### Rejeu final de la passe 4
+
+| Commande | Code |
+| --- | ---: |
+| `python3 scripts/validate_artifacts.py` (`risk_evidence_linked: 4`) | 0 |
+| `bash -n islansia.sh` et `shellcheck islansia.sh` | 0 |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo test --workspace --locked` (87 réussis : 80 du noyau, 7 de la CLI) | 0 |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 |
+| rustfmt, `cargo check` et Clippy de l’application Paramètres, `--locked` | 0 |
+| `pleamar --check shell/island.plm` et `shell/safe-mode.plm` | 0 |
+
+Aucun fichier n’a été écrit dans les répertoires `HOME`/`XDG_*` isolés.
+
 ## Passe 3 — 2026-10-30 — étape A (pleamar), tests CLI automatiques et CI
 
 Même machine et même isolation que la passe 2. Accord explicite de l’utilisateur pour charger les sources amont de pleamar.
@@ -38,7 +116,7 @@ Observations pour les étapes suivantes :
 
 - Une scène lancée (pas `--check`) appelle `skill::refresh_quietly()`, qui réécrit les fichiers `SKILL.md` d’agents uniquement si un skill pleamar d’une autre version y est déjà installé. À contrôler avant tout `launch`, au titre de l’absence d’écriture hors du périmètre Islansia.
 - pleamar se relance lui-même (`exec`) quand son binaire change sur disque, sauf avec `PLEAMAR_NO_RELAUNCH=1`. Le superviseur et le runtime figé de secours devront en tenir compte.
-- Dans `crates/islansia-core/src/generation.rs`, `IslansiaError::UnsafePath` reçoit le chemin source absolu d’un lien symbolique refusé, alors que `error.rs` affirme qu’aucune donnée privée n’apparaît dans les messages. Contradiction à traiter avec un test de régression lors de l’étape des filets de sécurité.
+- Dans `crates/islansia-core/src/generation.rs`, `IslansiaError::UnsafePath` reçoit le chemin source absolu d’un lien symbolique refusé, alors que `error.rs` affirme qu’aucune donnée privée n’apparaît dans les messages. Contradiction à traiter avec un test de régression lors de l’étape des filets de sécurité — traitée en passe 4.
 
 ### Tests CLI automatiques
 

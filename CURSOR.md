@@ -598,7 +598,7 @@ Cocher ces actions dans l’ordre :
 - [ ] Compiler iced, créer son verrou et tester la persistance en répertoire temporaire. — Compilation et verrou faits le 2026-10-30 ; persistance par l’interface à tester en session jetable.
 - [x] Construire pleamar au commit épinglé et valider les scènes. — Fait le 2026-10-30 par `--check` ; la logique Luau se valide au lancement, avec l’étape suivante.
 - [ ] Tester le démarrage/arrêt minimal en session jetable.
-- [ ] Terminer les filets de sécurité et leurs fault injections.
+- [ ] Terminer les filets de sécurité et leurs fault injections. — En cours : écritures atomiques, fault injection des générations et contrôle réel des processus faits le 2026-10-30 ; cascade N1, sortie N2, watchdog permanent et journaux de crash restent à faire.
 - [ ] Valider la géométrie réelle et l’accessibilité des Paramètres.
 - [ ] Implémenter un seul adaptateur natif et établir sa matrice de preuves.
 - [ ] Continuer avec les autres adaptateurs, un par un.
