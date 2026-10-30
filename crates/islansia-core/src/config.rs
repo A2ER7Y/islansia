@@ -1,9 +1,9 @@
 use crate::geometry::{Alignment, AttachMode, Edge, GeometrySettings, OutputPolicy};
 use crate::{IslansiaError, Result};
 use serde::{Deserialize, Serialize};
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
 
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 
@@ -332,40 +332,10 @@ impl IslansiaConfig {
 
     pub fn save_atomic(&self, path: &Path) -> Result<()> {
         self.validate()?;
-        let parent = path
-            .parent()
-            .ok_or_else(|| IslansiaError::UnsafePath(path.to_path_buf()))?;
-        std::fs::create_dir_all(parent)?;
-        let temporary = temporary_path(path);
-        let payload = serde_json::to_vec_pretty(self)?;
-        {
-            let mut options = OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            let mut file = options.open(&temporary)?;
-            file.write_all(&payload)?;
-            file.write_all(b"\n")?;
-            file.sync_all()?;
-        }
-        if let Err(error) = std::fs::rename(&temporary, path) {
-            let _ = std::fs::remove_file(&temporary);
-            return Err(error.into());
-        }
-        File::open(parent)?.sync_all()?;
-        Ok(())
+        let mut payload = serde_json::to_vec_pretty(self)?;
+        payload.push(b'\n');
+        crate::atomic::write(path, &payload)
     }
-}
-
-fn temporary_path(path: &Path) -> PathBuf {
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("config.json");
-    path.with_file_name(format!(".{name}.{}.tmp", std::process::id()))
 }
 
 /// Migration explicite v0 → v1. Une version future est refusée, jamais devinée.
@@ -453,7 +423,26 @@ mod tests {
         config.island.opacity.active = 0.9;
         config.save_atomic(&path).unwrap();
         assert_eq!(IslansiaConfig::load(&path).unwrap(), config);
-        assert!(!temporary_path(&path).exists());
+        let entries = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<Vec<_>>();
+        assert_eq!(entries, vec![std::ffi::OsString::from("config.json")]);
+    }
+
+    #[test]
+    fn temporaire_orphelin_d_un_crash_ne_bloque_pas_l_enregistrement() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.json");
+        let orphan = directory
+            .path()
+            .join(format!(".config.json.{}.tmp", std::process::id()));
+        std::fs::write(&orphan, "écriture interrompue").unwrap();
+        IslansiaConfig::default().save_atomic(&path).unwrap();
+        assert_eq!(
+            IslansiaConfig::load(&path).unwrap(),
+            IslansiaConfig::default()
+        );
     }
 
     #[test]

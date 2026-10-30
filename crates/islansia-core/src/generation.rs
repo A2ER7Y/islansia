@@ -2,8 +2,8 @@ use crate::{IslansiaError, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::fs::File;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -91,6 +91,20 @@ impl GenerationStore {
         }
         let id = new_id();
         let staging_dir = self.staging().join(&id);
+        let staged = self.stage_into(&id, &staging_dir, source, components);
+        if staged.is_err() {
+            let _ = std::fs::remove_dir_all(&staging_dir);
+        }
+        staged
+    }
+
+    fn stage_into(
+        &self,
+        id: &str,
+        staging_dir: &Path,
+        source: &Path,
+        components: BTreeMap<String, String>,
+    ) -> Result<GenerationManifest> {
         let payload = staging_dir.join("payload");
         std::fs::create_dir_all(&payload)?;
         let mut files = Vec::new();
@@ -104,17 +118,17 @@ impl GenerationStore {
         let parent = self.current()?.map(|pointer| pointer.generation);
         let manifest = GenerationManifest {
             format: 1,
-            generation: id.clone(),
+            generation: id.to_owned(),
             created_at_unix: now(),
             parent,
             components,
             files,
         };
         write_json_atomic(&staging_dir.join("manifest.json"), &manifest)?;
-        let final_dir = self.generation_dir(&id)?;
+        let final_dir = self.generation_dir(id)?;
         std::fs::create_dir_all(self.generations())?;
-        std::fs::rename(&staging_dir, &final_dir)?;
-        self.validate_generation(&id)?;
+        std::fs::rename(staging_dir, &final_dir)?;
+        self.validate_generation(id)?;
         Ok(manifest)
     }
 
@@ -267,15 +281,17 @@ fn copy_tree(
     for item in std::fs::read_dir(source)? {
         let item = item?;
         let source_path = item.path();
-        let metadata = std::fs::symlink_metadata(&source_path)?;
-        if metadata.file_type().is_symlink() {
-            return Err(IslansiaError::UnsafePath(source_path));
-        }
         let relative = source_path
             .strip_prefix(root)
-            .map_err(|_| IslansiaError::UnsafePath(source_path.clone()))?
+            .map_err(|_| {
+                IslansiaError::InvalidState("chemin hors de la source de génération".to_owned())
+            })?
             .to_path_buf();
         validate_relative_path(&relative)?;
+        let metadata = std::fs::symlink_metadata(&source_path)?;
+        if metadata.file_type().is_symlink() {
+            return Err(IslansiaError::UnsafePath(relative));
+        }
         let destination_path = destination.join(&relative);
         if metadata.is_dir() {
             std::fs::create_dir_all(&destination_path)?;
@@ -324,30 +340,9 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
 }
 
 fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| IslansiaError::UnsafePath(path.to_path_buf()))?;
-    std::fs::create_dir_all(parent)?;
-    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
-    {
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&temporary)?;
-        file.write_all(&serde_json::to_vec_pretty(value)?)?;
-        file.write_all(b"\n")?;
-        file.sync_all()?;
-    }
-    if let Err(error) = std::fs::rename(&temporary, path) {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(error.into());
-    }
-    File::open(parent)?.sync_all()?;
-    Ok(())
+    let mut payload = serde_json::to_vec_pretty(value)?;
+    payload.push(b'\n');
+    crate::atomic::write(path, &payload)
 }
 
 #[cfg(test)]
@@ -450,5 +445,225 @@ mod tests {
             let store = GenerationStore::new(root.path());
             assert!(store.stage(source.path(), components()).is_err());
         }
+    }
+
+    fn entries(directory: &Path) -> usize {
+        std::fs::read_dir(directory)
+            .map(|entries| entries.count())
+            .unwrap_or(0)
+    }
+
+    fn generation_path(root: &Path, id: &str, relative: &str) -> PathBuf {
+        root.join("generations").join(id).join(relative)
+    }
+
+    #[test]
+    fn lien_symbolique_refuse_sans_chemin_absolu_dans_le_message() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let source = source();
+            symlink("/etc/passwd", source.path().join("shell/secret")).unwrap();
+            let root = tempfile::tempdir().unwrap();
+            let store = GenerationStore::new(root.path());
+            let message = store
+                .stage(source.path(), components())
+                .unwrap_err()
+                .to_string();
+            assert_eq!(message, "chemin refusé: shell/secret");
+            assert!(!message.contains(source.path().to_str().unwrap()));
+        }
+    }
+
+    #[test]
+    fn echec_de_staging_nettoie_le_dossier_partiel() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let source = source();
+            symlink("/etc/passwd", source.path().join("shell/secret")).unwrap();
+            let root = tempfile::tempdir().unwrap();
+            let store = GenerationStore::new(root.path());
+            assert!(store.stage(source.path(), components()).is_err());
+            assert_eq!(entries(&root.path().join("staging")), 0);
+            assert_eq!(entries(&root.path().join("generations")), 0);
+            assert!(store.current().unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn crash_pendant_le_staging_nettoye_par_prune() {
+        let source = source();
+        let root = tempfile::tempdir().unwrap();
+        let store = GenerationStore::new(root.path());
+        let first = store.stage(source.path(), components()).unwrap();
+        store.activate(&first.generation, |_| Ok(())).unwrap();
+        let partial = root.path().join("staging/g-interrompue/payload/shell");
+        std::fs::create_dir_all(&partial).unwrap();
+        std::fs::write(partial.join("island.plm"), "scene Tronq").unwrap();
+        store.prune_staging().unwrap();
+        assert!(!root.path().join("staging").exists());
+        assert_eq!(
+            store.current().unwrap().unwrap().generation,
+            first.generation
+        );
+        store.validate_generation(&first.generation).unwrap();
+    }
+
+    #[test]
+    fn temporaire_orphelin_avant_renommage_ne_bloque_pas_la_bascule() {
+        let source = source();
+        let root = tempfile::tempdir().unwrap();
+        let store = GenerationStore::new(root.path());
+        let first = store.stage(source.path(), components()).unwrap();
+        store.activate(&first.generation, |_| Ok(())).unwrap();
+        let pid = std::process::id();
+        for orphan in [
+            format!("current.{pid}.tmp"),
+            format!(".current.json.{pid}-0-0.tmp"),
+        ] {
+            std::fs::write(root.path().join(orphan), "{\"format\": 1, \"gen").unwrap();
+        }
+        assert_eq!(
+            store.current().unwrap().unwrap().generation,
+            first.generation
+        );
+        let second = store.stage(source.path(), components()).unwrap();
+        store.activate(&second.generation, |_| Ok(())).unwrap();
+        assert_eq!(
+            store.current().unwrap().unwrap().generation,
+            second.generation
+        );
+    }
+
+    #[test]
+    fn pointeur_tronque_refuse_sans_faux_succes() {
+        let source = source();
+        let root = tempfile::tempdir().unwrap();
+        let store = GenerationStore::new(root.path());
+        let first = store.stage(source.path(), components()).unwrap();
+        store.activate(&first.generation, |_| Ok(())).unwrap();
+        let pointer = root.path().join("current.json");
+        std::fs::write(&pointer, "{\"format\": 1, \"generation\": \"g-").unwrap();
+        let truncated = std::fs::read(&pointer).unwrap();
+        assert!(store.current().is_err());
+        assert!(store.current_payload().is_err());
+        assert!(store.activate(&first.generation, |_| Ok(())).is_err());
+        assert!(store.stage(source.path(), components()).is_err());
+        assert!(store.rollback().is_err());
+        assert_eq!(std::fs::read(&pointer).unwrap(), truncated);
+    }
+
+    #[test]
+    fn manifeste_tronque_refuse_l_activation_avant_le_health_check() {
+        let source = source();
+        let root = tempfile::tempdir().unwrap();
+        let store = GenerationStore::new(root.path());
+        let first = store.stage(source.path(), components()).unwrap();
+        store.activate(&first.generation, |_| Ok(())).unwrap();
+        let second = store.stage(source.path(), components()).unwrap();
+        let manifest = generation_path(root.path(), &second.generation, "manifest.json");
+        let bytes = std::fs::read(&manifest).unwrap();
+        std::fs::write(&manifest, &bytes[..bytes.len() / 2]).unwrap();
+        let mut health_checked = false;
+        assert!(store
+            .activate(&second.generation, |_| {
+                health_checked = true;
+                Ok(())
+            })
+            .is_err());
+        assert!(!health_checked);
+        assert_eq!(
+            store.current().unwrap().unwrap().generation,
+            first.generation
+        );
+    }
+
+    #[test]
+    fn lien_symbolique_introduit_dans_le_payload_refuse() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let source = source();
+            let root = tempfile::tempdir().unwrap();
+            let store = GenerationStore::new(root.path());
+            let manifest = store.stage(source.path(), components()).unwrap();
+            let copied = generation_path(root.path(), &manifest.generation, "payload/config.json");
+            std::fs::remove_file(&copied).unwrap();
+            symlink(source.path().join("config.json"), &copied).unwrap();
+            let message = store
+                .activate(&manifest.generation, |_| Ok(()))
+                .unwrap_err()
+                .to_string();
+            assert_eq!(message, "chemin refusé: config.json");
+            assert!(store.current().unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn manifeste_avec_chemin_traversant_refuse() {
+        let source = source();
+        let root = tempfile::tempdir().unwrap();
+        let store = GenerationStore::new(root.path());
+        let manifest = store.stage(source.path(), components()).unwrap();
+        let mut altered = manifest.clone();
+        altered.files[0].path = PathBuf::from("../../current.json");
+        std::fs::write(
+            generation_path(root.path(), &manifest.generation, "manifest.json"),
+            serde_json::to_vec(&altered).unwrap(),
+        )
+        .unwrap();
+        assert!(store.validate_generation(&manifest.generation).is_err());
+        assert!(store.activate(&manifest.generation, |_| Ok(())).is_err());
+        assert!(store.current().unwrap().is_none());
+    }
+
+    #[test]
+    fn permission_refusee_laisse_le_pointeur_et_le_staging_propres() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let source = source();
+            let root = tempfile::tempdir().unwrap();
+            let store = GenerationStore::new(root.path());
+            let first = store.stage(source.path(), components()).unwrap();
+            store.activate(&first.generation, |_| Ok(())).unwrap();
+            let generations = root.path().join("generations");
+            std::fs::set_permissions(&generations, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let probe = generations.join("sonde");
+            let privileged = std::fs::write(&probe, "").is_ok();
+            if !privileged {
+                assert!(store.stage(source.path(), components()).is_err());
+                assert_eq!(entries(&root.path().join("staging")), 0);
+                assert_eq!(
+                    store.current().unwrap().unwrap().generation,
+                    first.generation
+                );
+            }
+            std::fs::set_permissions(&generations, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let _ = std::fs::remove_file(probe);
+        }
+    }
+
+    #[test]
+    fn rollback_sans_historique_refuse_sans_toucher_au_pointeur() {
+        let source = source();
+        let root = tempfile::tempdir().unwrap();
+        let store = GenerationStore::new(root.path());
+        let first = store.stage(source.path(), components()).unwrap();
+        store.activate(&first.generation, |_| Ok(())).unwrap();
+        let second = store.stage(source.path(), components()).unwrap();
+        store.activate(&second.generation, |_| Ok(())).unwrap();
+        std::fs::remove_file(
+            root.path()
+                .join("history")
+                .join(format!("{}.json", first.generation)),
+        )
+        .unwrap();
+        assert!(store.rollback().is_err());
+        assert_eq!(
+            store.current().unwrap().unwrap().generation,
+            second.generation
+        );
     }
 }

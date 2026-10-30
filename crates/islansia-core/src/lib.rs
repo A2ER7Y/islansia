@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod adapter;
+mod atomic;
 pub mod capability;
 pub mod color;
 pub mod config;
