@@ -2,11 +2,21 @@
 # Islansia — commandes non destructives du socle.
 set -euo pipefail
 IFS=$'\n\t'
-ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-SCENE="$ROOT/shell/island.plm"
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+# pleamar part du dossier des scènes avec un chemin relatif : ses journaux ne portent
+# ainsi aucun chemin personnel.
+SCENE_DIR="$ROOT/shell"
+SCENE_FILE=island.plm
+SCENE_NAME=${SCENE_FILE%.plm}
 STATE_HOME=${XDG_STATE_HOME:-"$HOME/.local/state"}/islansia
 PID_FILE="$STATE_HOME/pleamar.pid"
+READY_TIMEOUT_MS=${ISLANSIA_READY_TIMEOUT_MS:-15000}
+STOP_GRACE_MS=${ISLANSIA_STOP_GRACE_MS:-5000}
+RECORD='' RECORD_PID='' RECORD_START='' READY_MS=''
+CHILD_PID='' CHILD_START='' CHILD_RECORD=''
+TARGET_DISPLAY='' TARGET_BUS=''
 fail() { printf 'islansia: %s\n' "$1" >&2; exit 2; }
+not_ready() { printf 'islansia: %s\n' "$1" >&2; exit 3; }
 find_cli() {
     if [[ -n ${ISLANSIA_CLI:-} && -x ${ISLANSIA_CLI:-} ]]; then printf '%s\n' "$ISLANSIA_CLI"
     elif [[ -x "$ROOT/target/debug/islansia" ]]; then printf '%s\n' "$ROOT/target/debug/islansia"
@@ -18,58 +28,219 @@ cli() {
     executable=$(find_cli) || fail "CLI Rust absente ; compilez d’abord le workspace."
     "$executable" "$@"
 }
-check_no_shell_conflict() {
-    local name
-    # Détection conservatrice : elle ne prétend pas inventorier toutes les configurations.
-    for name in quickshell ags ignis eww waybar pleamar; do
-        if pgrep -x "$name" >/dev/null 2>&1; then
-            fail "un autre shell ($name) est actif ; double lancement refusé."
+now_ms() {
+    local micros=${EPOCHREALTIME//[!0-9]/}
+    printf '%s\n' "$(( 10#$micros / 1000 ))"
+}
+# Instant de démarrage (champ 22 de /proc/PID/stat) d'un processus vivant : il distingue
+# un PID réutilisé. Un zombie n'est plus vivant.
+proc_start_time() {
+    local stat rest
+    local -a fields
+    { stat=$(< "/proc/$1/stat"); } 2>/dev/null || return 1
+    rest=${stat##*) }
+    IFS=' ' read -r -a fields <<< "$rest"
+    [[ ${fields[0]:-Z} != [ZX] && ${fields[19]:-} =~ ^[0-9]+$ ]] || return 1
+    printf '%s\n' "${fields[19]}"
+}
+running_since() {
+    local current
+    current=$(proc_start_time "$1") || return 1
+    [[ $current == "$2" ]]
+}
+# L'instance enregistrée : même processus, lancé depuis le dossier des scènes sur la scène
+# principale. Un PID réutilisé par un autre programme n'est jamais visé.
+instance_alive() {
+    local pid=$1 start=$2 cwd cmdline
+    [[ $pid =~ ^[0-9]+$ && $start =~ ^[0-9]+$ ]] || return 1
+    running_since "$pid" "$start" || return 1
+    cwd=$(readlink -- "/proc/$pid/cwd" 2>/dev/null) || return 1
+    [[ $cwd == "$SCENE_DIR" ]] || return 1
+    { cmdline=$(tr '\0' '\n' < "/proc/$pid/cmdline"); } 2>/dev/null || return 1
+    grep -Fqx -- "$SCENE_FILE" <<< "$cmdline"
+}
+read_record() {
+    RECORD='' RECORD_PID='' RECORD_START=''
+    [[ -f $PID_FILE ]] || return 1
+    { RECORD=$(< "$PID_FILE"); } 2>/dev/null || RECORD=''
+    if [[ $RECORD =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
+        RECORD_PID=${BASH_REMATCH[1]} RECORD_START=${BASH_REMATCH[2]}
+    fi
+}
+remove_record_if() {
+    local current
+    { current=$(< "$PID_FILE"); } 2>/dev/null || return 0
+    if [[ $current == "$1" ]]; then rm -f -- "$PID_FILE"; fi
+}
+# SIGTERM, puis SIGKILL après le délai de grâce ; `check` dit si la cible est toujours la même.
+terminate() {
+    local check=$1 pid=$2 start=$3 waited=0 killed=0
+    "$check" "$pid" "$start" || return 0
+    kill -TERM "$pid" 2>/dev/null || return 0
+    while "$check" "$pid" "$start"; do
+        if (( waited >= STOP_GRACE_MS + 2000 )); then return 1; fi
+        if (( !killed && waited >= STOP_GRACE_MS )); then
+            kill -KILL "$pid" 2>/dev/null || true
+            killed=1
+        fi
+        sleep 0.05
+        waited=$(( waited + 50 ))
+    done
+}
+resolve_display() {
+    local display=$1 runtime=$2
+    [[ -n $display ]] || return 1
+    if [[ $display != /* ]]; then
+        [[ -n $runtime ]] || return 1
+        display="${runtime%/}/$display"
+    fi
+    printf '%s\n' "$display"
+}
+resolve_bus() {
+    local address=${1%%;*} item
+    local -a items kept=()
+    if [[ -z $address ]]; then
+        [[ -n $2 ]] || return 1
+        address="unix:path=${2%/}/bus"
+    fi
+    IFS=',' read -r -a items <<< "$address"
+    for item in "${items[@]}"; do
+        if [[ $item != guid=* ]]; then kept+=("$item"); fi
+    done
+    local IFS=','
+    printf '%s\n' "${kept[*]}"
+}
+# Valeur d'une variable de l'environnement initial d'un processus ; elle n'est jamais affichée.
+proc_env() {
+    local entry
+    local -a entries
+    { mapfile -d '' -t entries < "/proc/$1/environ"; } 2>/dev/null || return 1
+    for entry in "${entries[@]}"; do
+        if [[ $entry == "$2="* ]]; then
+            printf '%s\n' "${entry#*=}"
+            return 0
         fi
     done
+    return 1
+}
+# Un shell d'une autre session (autre affichage et autre bus) ne recouvre pas l'île et ne lui
+# dispute aucun nom D-Bus. Ce qui ne peut pas être établi compte comme un conflit.
+in_target_session() {
+    local pid=$1 runtime display bus
+    [[ -n $TARGET_DISPLAY && -n $TARGET_BUS ]] || return 0
+    runtime=$(proc_env "$pid" XDG_RUNTIME_DIR) || runtime=''
+    display=$(proc_env "$pid" WAYLAND_DISPLAY) || return 0
+    display=$(resolve_display "$display" "$runtime") || return 0
+    bus=$(proc_env "$pid" DBUS_SESSION_BUS_ADDRESS) || bus=''
+    bus=$(resolve_bus "$bus" "$runtime") || return 0
+    [[ $display == "$TARGET_DISPLAY" || $bus == "$TARGET_BUS" ]]
+}
+check_no_shell_conflict() {
+    local name pid
+    TARGET_DISPLAY=$(resolve_display "${WAYLAND_DISPLAY:-}" "${XDG_RUNTIME_DIR:-}") || TARGET_DISPLAY=''
+    TARGET_BUS=$(resolve_bus "${DBUS_SESSION_BUS_ADDRESS:-}" "${XDG_RUNTIME_DIR:-}") || TARGET_BUS=''
+    # Détection conservatrice : elle ne prétend pas inventorier toutes les configurations.
+    for name in quickshell ags ignis eww waybar pleamar; do
+        while IFS= read -r pid; do
+            if [[ -n $pid ]] && in_target_session "$pid"; then
+                fail "un autre shell ($name) est actif dans cette session ; double lancement refusé."
+            fi
+        done < <(pgrep -x "$name" || true)
+    done
+}
+# Prêt : la scène répond à `hello` avec ce PID et a composé une image sur une surface non
+# vide, car pleamar ne sert `describe` qu'au moment d'une composition.
+wait_ready() {
+    local pid=$1 start=$2 t0=$3 answer pattern='panel [1-9][0-9]*×[1-9][0-9]*'
+    while (( $(now_ms) - t0 < READY_TIMEOUT_MS )); do
+        running_since "$pid" "$start" || return 1
+        answer=$(pleamar --say "$SCENE_NAME" hello describe 2>/dev/null) || answer=''
+        if [[ $answer == *" pid $pid "* && $answer =~ $pattern ]]; then
+            READY_MS=$(( $(now_ms) - t0 ))
+            return 0
+        fi
+        sleep 0.1
+    done
+    return 1
+}
+# Le message de bash sur un enfant tué par un signal commence par le chemin absolu du script :
+# il est supprimé avec la sortie d’erreur de `wait`.
+reap_child() { { wait "$CHILD_PID"; } 2>/dev/null; }
+stop_child() {
+    if [[ -n $CHILD_START ]]; then terminate running_since "$CHILD_PID" "$CHILD_START" || true; fi
+    reap_child || true
+    remove_record_if "$CHILD_RECORD"
+}
+on_launcher_signal() {
+    trap - HUP INT TERM
+    stop_child
+    exit "$1"
 }
 launch_shell() {
     command -v pleamar >/dev/null 2>&1 || fail "pleamar est absent ; aucune installation automatique ne sera faite."
-    check_no_shell_conflict
-    [[ -f "$SCENE" ]] || fail "scène principale absente."
-    pleamar --check "$SCENE" >/dev/null || fail "scène refusée par le vérificateur pleamar."
+    [[ -f "$SCENE_DIR/$SCENE_FILE" ]] || fail "scène principale absente."
+    [[ $READY_TIMEOUT_MS =~ ^[0-9]+$ && $STOP_GRACE_MS =~ ^[0-9]+$ ]] || fail "délai d’attente invalide."
     install -d -m 700 "$STATE_HOME"
-    [[ ! -f "$PID_FILE" ]] || fail "un identifiant de lancement existe déjà ; utilisez status ou stop."
-    pleamar "$SCENE" &
-    local pid=$! status=0
-    umask 077
-    printf '%s\n' "$pid" > "$PID_FILE.tmp"
-    mv "$PID_FILE.tmp" "$PID_FILE"
-    wait "$pid" || status=$?
-    rm -f "$PID_FILE"
+    if read_record; then
+        if instance_alive "$RECORD_PID" "$RECORD_START"; then
+            fail "Islansia est déjà lancé par ce lanceur ; utilisez status ou stop."
+        fi
+        rm -f -- "$PID_FILE"
+        printf 'islansia: enregistrement périmé retiré sans envoyer de signal.\n' >&2
+    fi
+    check_no_shell_conflict
+    (cd -- "$SCENE_DIR" && pleamar --check "$SCENE_FILE" >/dev/null) \
+        || fail "scène refusée par le vérificateur pleamar."
+    local t0 status=0
+    t0=$(now_ms)
+    (cd -- "$SCENE_DIR" && exec pleamar --scene "$SCENE_FILE" --no-hud) &
+    CHILD_PID=$!
+    CHILD_START=$(proc_start_time "$CHILD_PID") || CHILD_START=''
+    CHILD_RECORD="$CHILD_PID $CHILD_START"
+    trap 'on_launcher_signal 129' HUP
+    trap 'on_launcher_signal 130' INT
+    trap 'on_launcher_signal 143' TERM
+    if [[ -n $CHILD_START ]]; then
+        (umask 077 && printf '%s\n' "$CHILD_RECORD" > "$PID_FILE.tmp")
+        mv -f -- "$PID_FILE.tmp" "$PID_FILE"
+    fi
+    if [[ -z $CHILD_START ]] || ! wait_ready "$CHILD_PID" "$CHILD_START" "$t0"; then
+        stop_child
+        not_ready "la scène n’a pas atteint l’état prêt ; instance arrêtée."
+    fi
+    printf '{"ready":true,"readiness_ms":%s}\n' "$READY_MS"
+    reap_child || status=$?
+    remove_record_if "$CHILD_RECORD"
     return "$status"
 }
 stop_shell() {
-    [[ -f "$PID_FILE" ]] || fail "aucune instance enregistrée par ce lanceur."
-    local pid cmdline
-    IFS= read -r pid < "$PID_FILE"
-    [[ $pid =~ ^[0-9]+$ ]] || fail "identifiant de processus invalide."
-    [[ -r "/proc/$pid/cmdline" ]] || fail "processus déjà terminé ou inaccessible."
-    cmdline=$(tr '\0' '\n' < "/proc/$pid/cmdline")
-    grep -Fqx -- "$SCENE" <<< "$cmdline" || fail "PID non réutilisable : identité de la scène différente."
-    kill -TERM "$pid"
-    rm -f "$PID_FILE"
+    read_record || fail "aucune instance enregistrée par ce lanceur."
+    if ! instance_alive "$RECORD_PID" "$RECORD_START"; then
+        rm -f -- "$PID_FILE"
+        printf '{"stopped":false,"stale_record_removed":true}\n'
+        return 0
+    fi
+    terminate instance_alive "$RECORD_PID" "$RECORD_START" \
+        || fail "l’instance enregistrée ne s’est pas arrêtée ; enregistrement conservé."
+    remove_record_if "$RECORD"
+    printf '{"stopped":true}\n'
 }
 status_shell() {
-    if [[ -f "$PID_FILE" ]]; then
-        local pid
-        IFS= read -r pid < "$PID_FILE"
-        if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
-            printf '{"recorded_running":true}\n'; return 0
-        fi
+    if read_record && instance_alive "$RECORD_PID" "$RECORD_START"; then
+        printf '{"recorded_running":true}\n'
+    else
+        printf '{"recorded_running":false}\n'
     fi
-    printf '{"recorded_running":false}\n'
 }
 safe_mode() {
     [[ ${1:-} == '--no-preexisting-configuration' ]] || fail "N1 exige une restauration native ou une confirmation explicite du vide initial."
     [[ -n ${ISLANSIA_FROZEN_PLEAMAR:-} && -x ${ISLANSIA_FROZEN_PLEAMAR:-} ]] || fail "runtime figé absent ; aucune substitution ne sera téléchargée."
     [[ -n ${ISLANSIA_FROZEN_MAREA:-} && -f ${ISLANSIA_FROZEN_MAREA:-} ]] || fail "marea-plm figée absente ; restauration native non simulée."
     check_no_shell_conflict
-    exec "$ISLANSIA_FROZEN_PLEAMAR" "$ISLANSIA_FROZEN_MAREA"
+    local runtime
+    runtime=$(readlink -f -- "$ISLANSIA_FROZEN_PLEAMAR")
+    cd -- "$(dirname -- "$ISLANSIA_FROZEN_MAREA")"
+    exec "$runtime" --scene "$(basename -- "$ISLANSIA_FROZEN_MAREA")" --no-hud
 }
 config_ui() {
     if command -v islansia-settings >/dev/null 2>&1; then exec islansia-settings "$@"
@@ -87,7 +258,7 @@ case ${1:-help} in
     doctor)
         cli detect
         if command -v pleamar >/dev/null 2>&1; then
-            pleamar --check "$SCENE" >/dev/null
+            (cd -- "$SCENE_DIR" && pleamar --check "$SCENE_FILE" >/dev/null)
             printf '{"scene_syntax":"accepted_only_after_version_verification"}\n'
         else printf '{"scene_syntax":"not_validated_pleamar_absent"}\n'; fi
         ;;
@@ -98,7 +269,8 @@ case ${1:-help} in
     help|--help|-h)
         cat <<'EOF'
 Usage : islansia.sh COMMANDE
-  launch | stop | status       Socle pleamar, sans installation ni remplacement de shell
+  launch | stop | status       Socle pleamar, sans installation ni remplacement de shell ;
+                               « prêt » annoncé après réponse IPC et première image
   detect | capabilities       Rapport de capacités sans identifiants privés
   doctor | debug-report       Diagnostics en lecture seule
   default-config              Configuration par défaut sur stdout
