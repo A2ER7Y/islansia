@@ -27,10 +27,11 @@ jobs:
         run: cargo test --workspace --locked
       - name: Refuser les avertissements Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Vérifier le lanceur
+      - name: Vérifier le lanceur et le banc de session jetable
         run: |
           bash -n islansia.sh
-          shellcheck islansia.sh
+          bash -n scripts/session_jetable.sh
+          shellcheck islansia.sh scripts/session_jetable.sh
       - name: Installer le validateur JSON Schema
         run: python3 -m pip install --requirement requirements-dev.txt
       - name: Valider les artefacts sans session graphique
@@ -52,6 +53,8 @@ jobs:
         run: rustfmt --edition 2021 --check crates/islansia-settings/src/main.rs
       - name: Compiler avec le verrou de l’application
         run: cargo check --manifest-path crates/islansia-settings/Cargo.toml --locked
+      - name: Tester l’analyse des arguments
+        run: cargo test --manifest-path crates/islansia-settings/Cargo.toml --locked
       - name: Refuser les avertissements Clippy
         run: cargo clippy --manifest-path crates/islansia-settings/Cargo.toml --locked --all-targets -- -D warnings
 
