@@ -1,5 +1,12 @@
+use crate::IslansiaError;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::path::PathBuf;
+#[cfg(unix)]
+use std::process::{Child, Command, Stdio};
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 
 const CRASH_WINDOW_MS: u64 = 30_000;
 const MAX_CRASHES: usize = 3;
@@ -142,6 +149,241 @@ pub fn start_pair<P: ProcessControl>(processes: &mut P) -> crate::Result<()> {
     Ok(())
 }
 
+/// Programme et arguments d’un processus supervisé, exécutés sans shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessCommand {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+}
+
+impl ProcessCommand {
+    pub fn new<P, I, A>(program: P, args: I) -> Self
+    where
+        P: Into<PathBuf>,
+        I: IntoIterator<Item = A>,
+        A: Into<OsString>,
+    {
+        Self {
+            program: program.into(),
+            args: args.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Une seule paire runtime/scène en processus enfants. Seuls des enfants non
+/// encore récoltés sont signalés : leur PID ne peut pas avoir été réutilisé.
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct ChildProcesses {
+    runtime: ProcessCommand,
+    scene: ProcessCommand,
+    grace: Duration,
+    runtime_child: Option<Child>,
+    scene_child: Option<Child>,
+}
+
+#[cfg(unix)]
+impl ChildProcesses {
+    /// `grace` sépare SIGTERM de SIGKILL lors d’un arrêt.
+    pub fn new(runtime: ProcessCommand, scene: ProcessCommand, grace: Duration) -> Self {
+        Self {
+            runtime,
+            scene,
+            grace,
+            runtime_child: None,
+            scene_child: None,
+        }
+    }
+
+    pub fn pid(&self, role: ProcessRole) -> Option<u32> {
+        match role {
+            ProcessRole::Runtime => self.runtime_child.as_ref(),
+            ProcessRole::Scene => self.scene_child.as_ref(),
+        }
+        .map(Child::id)
+    }
+
+    fn slot(&mut self, role: ProcessRole) -> &mut Option<Child> {
+        match role {
+            ProcessRole::Runtime => &mut self.runtime_child,
+            ProcessRole::Scene => &mut self.scene_child,
+        }
+    }
+}
+
+#[cfg(unix)]
+fn stop_child(mut child: Child, grace: Duration) -> std::io::Result<()> {
+    if child.try_wait()?.is_some() {
+        return Ok(());
+    }
+    let _ = rustix::process::kill_process(
+        rustix::process::Pid::from_child(&child),
+        rustix::process::Signal::Term,
+    );
+    let deadline = Instant::now() + grace;
+    while Instant::now() < deadline {
+        if child.try_wait()?.is_some() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    child.kill()?;
+    child.wait().map(|_| ())
+}
+
+#[cfg(unix)]
+impl ProcessControl for ChildProcesses {
+    fn is_running(&mut self, role: ProcessRole) -> bool {
+        let slot = self.slot(role);
+        let running = match slot {
+            Some(child) => match child.try_wait() {
+                Ok(None) => true,
+                Ok(Some(_)) => false,
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    false
+                }
+            },
+            None => false,
+        };
+        if !running {
+            *slot = None;
+        }
+        running
+    }
+
+    fn terminate_and_wait(&mut self, role: ProcessRole) -> crate::Result<()> {
+        let grace = self.grace;
+        match self.slot(role).take() {
+            Some(child) => Ok(stop_child(child, grace)?),
+            None => Ok(()),
+        }
+    }
+
+    fn spawn(&mut self, role: ProcessRole) -> crate::Result<()> {
+        if self.is_running(role) {
+            return Err(IslansiaError::Conflict(
+                "processus supervisé déjà lancé".to_owned(),
+            ));
+        }
+        let command = match role {
+            ProcessRole::Runtime => &self.runtime,
+            ProcessRole::Scene => &self.scene,
+        };
+        let child = Command::new(&command.program)
+            .args(&command.args)
+            .stdin(Stdio::null())
+            .spawn()?;
+        *self.slot(role) = Some(child);
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ChildProcesses {
+    fn drop(&mut self) {
+        let _ = self.terminate_and_wait(ProcessRole::Scene);
+        let _ = self.terminate_and_wait(ProcessRole::Runtime);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TickOutcome {
+    Healthy,
+    Waiting { restart_at_ms: u64 },
+    Restarted,
+    Fallback(RecoveryLevel),
+}
+
+/// Applique le backoff de `reconcile_pair` : aucun `start_pair` avant l’échéance,
+/// et plus aucune relance une fois N1 ou N2 atteint.
+#[derive(Debug)]
+pub struct Supervisor<P: ProcessControl> {
+    processes: P,
+    recovery: RecoveryMachine,
+    restart_at_ms: Option<u64>,
+    last_start_error: Option<String>,
+}
+
+impl<P: ProcessControl> Supervisor<P> {
+    pub fn new(processes: P) -> Self {
+        Self {
+            processes,
+            recovery: RecoveryMachine::default(),
+            restart_at_ms: None,
+            last_start_error: None,
+        }
+    }
+
+    pub fn start(&mut self) -> crate::Result<()> {
+        start_pair(&mut self.processes)
+    }
+
+    /// Un lancement qui échoue compte comme un crash.
+    pub fn tick(&mut self, now_ms: u64) -> crate::Result<TickOutcome> {
+        if self.recovery.level() != RecoveryLevel::N0 {
+            return Ok(TickOutcome::Fallback(self.recovery.level()));
+        }
+        if let Some(restart_at_ms) = self.restart_at_ms {
+            if now_ms < restart_at_ms {
+                return Ok(TickOutcome::Waiting { restart_at_ms });
+            }
+            self.restart_at_ms = None;
+            return Ok(match start_pair(&mut self.processes) {
+                Ok(()) => {
+                    self.last_start_error = None;
+                    TickOutcome::Restarted
+                }
+                Err(error) => {
+                    self.last_start_error = Some(error.to_string());
+                    let action = self.recovery.on_crash(now_ms);
+                    self.schedule(action, now_ms)
+                }
+            });
+        }
+        Ok(
+            match reconcile_pair(&mut self.processes, &mut self.recovery, now_ms)? {
+                None => TickOutcome::Healthy,
+                Some(action) => self.schedule(action, now_ms),
+            },
+        )
+    }
+
+    pub fn fallback_failed(&mut self) -> SupervisorAction {
+        self.restart_at_ms = None;
+        self.recovery.on_fallback_failed()
+    }
+
+    pub fn mark_stable(&mut self) {
+        self.recovery.on_stable_start();
+    }
+
+    pub fn level(&self) -> RecoveryLevel {
+        self.recovery.level()
+    }
+
+    pub fn last_start_error(&self) -> Option<&str> {
+        self.last_start_error.as_deref()
+    }
+
+    pub fn processes(&self) -> &P {
+        &self.processes
+    }
+
+    fn schedule(&mut self, action: SupervisorAction, now_ms: u64) -> TickOutcome {
+        match action {
+            SupervisorAction::Restart { delay_ms } => {
+                let restart_at_ms = now_ms.saturating_add(delay_ms);
+                self.restart_at_ms = Some(restart_at_ms);
+                TickOutcome::Waiting { restart_at_ms }
+            }
+            SupervisorAction::EnterFallbackN1 => TickOutcome::Fallback(RecoveryLevel::N1),
+            SupervisorAction::EnterTtyN2 => TickOutcome::Fallback(RecoveryLevel::N2),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,49 +438,132 @@ mod tests {
     struct MockProcesses {
         running: BTreeMap<&'static str, bool>,
         waits: Vec<ProcessRole>,
+        spawns: Vec<ProcessRole>,
+        refused: Option<ProcessRole>,
+    }
+
+    impl MockProcesses {
+        fn new(scene: bool, runtime: bool) -> Self {
+            Self {
+                running: BTreeMap::from([("scene", scene), ("runtime", runtime)]),
+                waits: Vec::new(),
+                spawns: Vec::new(),
+                refused: None,
+            }
+        }
+    }
+
+    fn name(role: ProcessRole) -> &'static str {
+        match role {
+            ProcessRole::Scene => "scene",
+            ProcessRole::Runtime => "runtime",
+        }
     }
 
     impl ProcessControl for MockProcesses {
         fn is_running(&mut self, role: ProcessRole) -> bool {
-            self.running
-                .get(match role {
-                    ProcessRole::Scene => "scene",
-                    ProcessRole::Runtime => "runtime",
-                })
-                .copied()
-                .unwrap_or(false)
+            self.running.get(name(role)).copied().unwrap_or(false)
         }
 
         fn terminate_and_wait(&mut self, role: ProcessRole) -> crate::Result<()> {
-            self.running.insert(
-                match role {
-                    ProcessRole::Scene => "scene",
-                    ProcessRole::Runtime => "runtime",
-                },
-                false,
-            );
+            self.running.insert(name(role), false);
             self.waits.push(role);
             Ok(())
         }
 
         fn spawn(&mut self, role: ProcessRole) -> crate::Result<()> {
-            self.running.insert(
-                match role {
-                    ProcessRole::Scene => "scene",
-                    ProcessRole::Runtime => "runtime",
-                },
-                true,
-            );
+            if self.refused == Some(role) {
+                return Err(IslansiaError::InvalidState("lancement refusé".to_owned()));
+            }
+            self.running.insert(name(role), true);
+            self.spawns.push(role);
             Ok(())
         }
     }
 
     #[test]
+    fn le_redemarrage_attend_l_echeance_du_backoff() {
+        let mut supervisor = Supervisor::new(MockProcesses::new(true, true));
+        assert_eq!(supervisor.tick(500).unwrap(), TickOutcome::Healthy);
+        supervisor.processes.running.insert("scene", false);
+        assert_eq!(
+            supervisor.tick(1_000).unwrap(),
+            TickOutcome::Waiting {
+                restart_at_ms: 1_500
+            }
+        );
+        assert_eq!(supervisor.processes.waits, vec![ProcessRole::Runtime]);
+        assert_eq!(
+            supervisor.tick(1_499).unwrap(),
+            TickOutcome::Waiting {
+                restart_at_ms: 1_500
+            }
+        );
+        assert!(supervisor.processes.spawns.is_empty());
+        assert_eq!(supervisor.tick(1_500).unwrap(), TickOutcome::Restarted);
+        assert_eq!(
+            supervisor.processes.spawns,
+            vec![ProcessRole::Runtime, ProcessRole::Scene]
+        );
+        assert_eq!(supervisor.tick(1_600).unwrap(), TickOutcome::Healthy);
+    }
+
+    #[test]
+    fn trois_crashs_rapides_arretent_les_relances_en_n1_puis_n2() {
+        let mut supervisor = Supervisor::new(MockProcesses::new(true, true));
+        let mut now = 1_000;
+        for _ in 0..2 {
+            supervisor.processes.running.insert("scene", false);
+            let TickOutcome::Waiting { restart_at_ms } = supervisor.tick(now).unwrap() else {
+                panic!("relance attendue");
+            };
+            now = restart_at_ms;
+            assert_eq!(supervisor.tick(now).unwrap(), TickOutcome::Restarted);
+            now += 100;
+        }
+        supervisor.processes.running.insert("scene", false);
+        assert_eq!(
+            supervisor.tick(now).unwrap(),
+            TickOutcome::Fallback(RecoveryLevel::N1)
+        );
+        let spawns = supervisor.processes.spawns.len();
+        assert_eq!(
+            supervisor.tick(now + 60_000).unwrap(),
+            TickOutcome::Fallback(RecoveryLevel::N1)
+        );
+        assert_eq!(supervisor.processes.spawns.len(), spawns);
+        assert!(!supervisor.processes.is_running(ProcessRole::Runtime));
+        assert_eq!(supervisor.fallback_failed(), SupervisorAction::EnterTtyN2);
+        assert_eq!(
+            supervisor.tick(now + 61_000).unwrap(),
+            TickOutcome::Fallback(RecoveryLevel::N2)
+        );
+    }
+
+    #[test]
+    fn echec_de_lancement_compte_comme_un_crash_et_arrete_le_runtime() {
+        let mut processes = MockProcesses::new(false, false);
+        processes.refused = Some(ProcessRole::Scene);
+        let mut supervisor = Supervisor::new(processes);
+        assert!(supervisor.start().is_err());
+        assert_eq!(supervisor.processes.waits, vec![ProcessRole::Runtime]);
+        let mut now = 1_000;
+        let mut outcome = supervisor.tick(now).unwrap();
+        while let TickOutcome::Waiting { restart_at_ms } = outcome {
+            now = restart_at_ms;
+            outcome = supervisor.tick(now).unwrap();
+        }
+        assert_eq!(outcome, TickOutcome::Fallback(RecoveryLevel::N1));
+        assert_eq!(
+            supervisor.last_start_error(),
+            Some("état invalide: lancement refusé")
+        );
+        assert!(!supervisor.processes.is_running(ProcessRole::Runtime));
+    }
+
+    #[test]
     fn processus_manquant_tue_et_attend_l_autre() {
-        let mut processes = MockProcesses {
-            running: BTreeMap::from([("scene", true), ("runtime", false)]),
-            waits: Vec::new(),
-        };
+        let mut processes = MockProcesses::new(true, false);
         let mut recovery = RecoveryMachine::default();
         let action = reconcile_pair(&mut processes, &mut recovery, 1_000).unwrap();
         assert!(matches!(action, Some(SupervisorAction::Restart { .. })));
@@ -248,5 +573,133 @@ mod tests {
         start_pair(&mut processes).unwrap();
         assert!(processes.is_running(ProcessRole::Scene));
         assert!(processes.is_running(ProcessRole::Runtime));
+    }
+
+    #[cfg(unix)]
+    mod processus_reels {
+        use super::super::*;
+        use std::sync::{Mutex, MutexGuard};
+
+        static SERIE: Mutex<()> = Mutex::new(());
+
+        /// « Aucun enfant » n’est vérifiable que si un seul test lance des processus.
+        fn serie() -> MutexGuard<'static, ()> {
+            SERIE.lock().unwrap_or_else(|poison| poison.into_inner())
+        }
+
+        fn sleep(seconds: &str) -> ProcessCommand {
+            ProcessCommand::new("sleep", [seconds])
+        }
+
+        /// Enfants directs du processus de test, vivants ou zombies.
+        fn enfants() -> Vec<String> {
+            let me = std::process::id().to_string();
+            std::fs::read_dir("/proc")
+                .unwrap()
+                .filter_map(|entry| {
+                    let pid = entry.ok()?.file_name().into_string().ok()?;
+                    pid.parse::<u32>().ok()?;
+                    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+                    let field = |name: &str| {
+                        status
+                            .lines()
+                            .find_map(|line| line.strip_prefix(name))
+                            .map(str::trim)
+                            .unwrap_or("")
+                            .to_owned()
+                    };
+                    (field("PPid:") == me).then(|| format!("{pid} {}", field("State:")))
+                })
+                .collect()
+        }
+
+        fn attendre<F: FnMut() -> bool>(mut condition: F) {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !condition() {
+                assert!(Instant::now() < deadline, "délai dépassé");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        fn existe(pid: u32) -> bool {
+            std::path::Path::new(&format!("/proc/{pid}")).exists()
+        }
+
+        #[test]
+        fn scene_morte_runtime_arrete_recolte_et_relance_apres_backoff() {
+            let _serie = serie();
+            let processes = ChildProcesses::new(sleep("30"), sleep("0.1"), Duration::from_secs(2));
+            let mut supervisor = Supervisor::new(processes);
+            supervisor.start().unwrap();
+            let runtime = supervisor.processes.pid(ProcessRole::Runtime).unwrap();
+            attendre(|| !supervisor.processes.is_running(ProcessRole::Scene));
+            assert_eq!(
+                supervisor.tick(1_000).unwrap(),
+                TickOutcome::Waiting {
+                    restart_at_ms: 1_500
+                }
+            );
+            assert!(!existe(runtime));
+            assert!(enfants().is_empty(), "{:?}", enfants());
+            assert_eq!(
+                supervisor.tick(1_200).unwrap(),
+                TickOutcome::Waiting {
+                    restart_at_ms: 1_500
+                }
+            );
+            assert_eq!(supervisor.processes().pid(ProcessRole::Runtime), None);
+            assert_eq!(supervisor.tick(1_500).unwrap(), TickOutcome::Restarted);
+            assert!(supervisor.processes().pid(ProcessRole::Runtime).is_some());
+            drop(supervisor);
+            assert!(enfants().is_empty(), "{:?}", enfants());
+        }
+
+        #[test]
+        fn echec_de_lancement_de_la_scene_arrete_et_recolte_le_runtime() {
+            let _serie = serie();
+            let absent = ProcessCommand::new("/chemin/inexistant/pleamar", ["scene.plm"]);
+            let mut processes = ChildProcesses::new(sleep("30"), absent, Duration::from_secs(2));
+            let message = start_pair(&mut processes).unwrap_err().to_string();
+            assert!(!message.contains("/chemin/inexistant"), "{message}");
+            assert_eq!(processes.pid(ProcessRole::Runtime), None);
+            assert!(enfants().is_empty(), "{:?}", enfants());
+        }
+
+        #[test]
+        fn sigterm_ignore_puis_sigkill_apres_le_delai_de_grace() {
+            let _serie = serie();
+            let ignore_term = ProcessCommand::new("sh", ["-c", "trap '' TERM; exec sleep 30"]);
+            let mut processes =
+                ChildProcesses::new(ignore_term, sleep("30"), Duration::from_millis(300));
+            processes.spawn(ProcessRole::Runtime).unwrap();
+            let pid = processes.pid(ProcessRole::Runtime).unwrap();
+            attendre(|| {
+                std::fs::read(format!("/proc/{pid}/cmdline"))
+                    .map(|cmdline| cmdline.starts_with(b"sleep\0"))
+                    .unwrap_or(false)
+            });
+            let start = Instant::now();
+            processes.terminate_and_wait(ProcessRole::Runtime).unwrap();
+            assert!(start.elapsed() >= Duration::from_millis(300));
+            assert!(!existe(pid));
+            assert!(enfants().is_empty(), "{:?}", enfants());
+        }
+
+        #[test]
+        fn une_seule_paire_et_aucun_orphelin_a_la_fin() {
+            let _serie = serie();
+            let mut processes =
+                ChildProcesses::new(sleep("30"), sleep("30"), Duration::from_secs(2));
+            start_pair(&mut processes).unwrap();
+            let runtime = processes.pid(ProcessRole::Runtime);
+            assert!(matches!(
+                processes.spawn(ProcessRole::Runtime),
+                Err(IslansiaError::Conflict(_))
+            ));
+            assert_eq!(processes.pid(ProcessRole::Runtime), runtime);
+            assert_eq!(enfants().len(), 2, "{:?}", enfants());
+            drop(processes);
+            assert!(enfants().is_empty(), "{:?}", enfants());
+        }
     }
 }
