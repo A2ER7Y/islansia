@@ -61,7 +61,7 @@ Autres constats : la scène affiche l’heure du service `clock`. Après le rech
 
 iced 0.7.0 (iced_wgpu 0.8.0, wgpu 0.14.2, winit 0.27.5) demande un adaptateur `LowPower` quand l’anticrénelage est désactivé : wgpu choisit la carte intégrée AMD, alors que KWin imbriqué compose sur la carte NVIDIA. KWin refuse d’importer ses tampons (`zwp_linux_dmabuf_v1`, erreur 7) et coupe le client (« error in client communication »). L’application se termine alors **avec le code 0 sans avoir affiché de fenêtre** : vu de l’appelant, c’est un faux succès.
 
-Essais exploratoires dans la même session : avec `VK_DRIVER_FILES` limité au pilote NVIDIA, la fenêtre s’affiche ; avec `WGPU_BACKEND=gl`, l’application s’arrête avec le code 1. pleamar choisit, lui, la carte indiquée par le compositeur.
+Essais exploratoires dans la même session : avec `VK_DRIVER_FILES` limité au pilote NVIDIA, la fenêtre s’affiche ; avec `WGPU_BACKEND=gl`, l’application s’arrête avec le code 1. Avec `MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE=1`, la fenêtre s’affiche aussi, sans erreur : la couche Vulkan de sélection de périphérique de Mesa, installée sur cette machine, n’expose que la carte du compositeur, sans qu’il faille désigner un pilote. pleamar choisit, lui, la carte indiquée par le compositeur.
 
 Non vérifié : session réelle (interdite par `CURSOR.md` §6) et machines à carte unique. Ce défaut documente précisément le risque #124 (versions iced et winit consignées) sans le corriger : une décision est nécessaire.
 
