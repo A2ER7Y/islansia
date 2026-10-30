@@ -5,38 +5,69 @@ use iced::{executor, Application, Command, Element, Length, Settings, Theme};
 use islansia_core::capability::{CompositorKind, ALL_CAPABILITIES};
 use islansia_core::config::IslansiaConfig;
 use islansia_core::detection::DetectionReport;
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command as ProcessCommand;
 
+const USAGE: &str =
+    "usage : islansia-settings [--config FICHIER] [--page general|privacy|compositor|advanced]";
+
 fn main() -> iced::Result {
-    SettingsApp::run(Settings::with_flags(Flags::from_args()))
+    let flags = match Flags::parse(std::env::args_os().skip(1)) {
+        Ok(flags) if flags.help => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        Ok(flags) => flags,
+        Err(message) => {
+            eprintln!("islansia-settings: {message}\n{USAGE}");
+            std::process::exit(2);
+        }
+    };
+    SettingsApp::run(Settings::with_flags(flags))
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 struct Flags {
     config_path: Option<PathBuf>,
     page: Option<Page>,
+    help: bool,
 }
 
 impl Flags {
-    fn from_args() -> Self {
-        let mut args = std::env::args_os().skip(1);
-        let mut config_path = None;
-        let mut page = None;
-        while let Some(argument) = args.next() {
+    /// Un argument absent, inconnu ou répété est refusé : sans cela, `--config` sans fichier
+    /// ouvrirait la configuration réelle et une page inconnue afficherait une autre page.
+    /// Les messages ne recopient jamais l’argument, qui peut être un chemin.
+    fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, String> {
+        let mut flags = Self::default();
+        let mut arguments = arguments.into_iter();
+        while let Some(argument) = arguments.next() {
             if argument == "--config" {
-                config_path = args.next().map(PathBuf::from);
+                let value = arguments
+                    .next()
+                    .filter(|value| !value.to_string_lossy().starts_with("--"))
+                    .ok_or("--config exige un fichier")?;
+                if flags.config_path.replace(PathBuf::from(value)).is_some() {
+                    return Err("--config est donné deux fois".to_owned());
+                }
             } else if argument == "--page" {
-                page = args.next().and_then(|value| match value.to_str()? {
-                    "general" => Some(Page::General),
-                    "privacy" => Some(Page::Privacy),
-                    "compositor" => Some(Page::Compositor),
-                    "advanced" => Some(Page::Advanced),
-                    _ => None,
-                });
+                let page = match arguments.next().as_ref().and_then(|value| value.to_str()) {
+                    Some("general") => Page::General,
+                    Some("privacy") => Page::Privacy,
+                    Some("compositor") => Page::Compositor,
+                    Some("advanced") => Page::Advanced,
+                    _ => return Err("page absente ou inconnue".to_owned()),
+                };
+                if flags.page.replace(page).is_some() {
+                    return Err("--page est donné deux fois".to_owned());
+                }
+            } else if argument == "--help" || argument == "-h" {
+                flags.help = true;
+            } else {
+                return Err("argument inconnu".to_owned());
             }
         }
-        Self { config_path, page }
+        Ok(flags)
     }
 }
 
@@ -85,7 +116,9 @@ impl Application for SettingsApp {
     type Flags = Flags;
 
     fn new(flags: Self::Flags) -> (Self, Command<Self::Message>) {
-        let Flags { config_path, page } = flags;
+        let Flags {
+            config_path, page, ..
+        } = flags;
         let config_path = config_path.unwrap_or_else(default_config_path);
         let (config, editable, status) = if config_path.exists() {
             match IslansiaConfig::load(&config_path) {
@@ -341,4 +374,73 @@ fn default_config_path() -> PathBuf {
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
         .unwrap_or_else(|| PathBuf::from("."));
     base.join("islansia").join("config.json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Flags, Page};
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    fn analyser(arguments: &[&str]) -> Result<Flags, String> {
+        Flags::parse(arguments.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn sans_argument_page_generale_et_chemin_par_defaut() {
+        assert_eq!(analyser(&[]), Ok(Flags::default()));
+    }
+
+    #[test]
+    fn configuration_et_chaque_page_acceptees() {
+        for (nom, page) in [
+            ("general", Page::General),
+            ("privacy", Page::Privacy),
+            ("compositor", Page::Compositor),
+            ("advanced", Page::Advanced),
+        ] {
+            assert_eq!(
+                analyser(&["--config", "/tmp/essai.json", "--page", nom]),
+                Ok(Flags {
+                    config_path: Some(PathBuf::from("/tmp/essai.json")),
+                    page: Some(page),
+                    help: false,
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn config_sans_fichier_refusee() {
+        assert!(analyser(&["--config"]).is_err());
+        assert!(analyser(&["--config", "--page", "general"]).is_err());
+    }
+
+    #[test]
+    fn page_absente_ou_inconnue_refusee() {
+        assert!(analyser(&["--page"]).is_err());
+        assert!(analyser(&["--page", "inconnue"]).is_err());
+        assert!(analyser(&["--page", "General"]).is_err());
+    }
+
+    #[test]
+    fn argument_inconnu_ou_repete_refuse_sans_recopier_l_argument() {
+        for arguments in [
+            &["--pgae", "general"][..],
+            &["--config", "a.json", "--config", "b.json"],
+            &["--page", "general", "--page", "privacy"],
+            &["/chemin/prive/secret.json"],
+        ] {
+            let erreur = analyser(arguments).unwrap_err();
+            assert!(
+                !erreur.contains("prive") && !erreur.contains(".json"),
+                "{erreur}"
+            );
+        }
+    }
+
+    #[test]
+    fn aide_demandee() {
+        assert!(analyser(&["--help"]).unwrap().help);
+    }
 }
