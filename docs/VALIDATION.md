@@ -2,6 +2,58 @@
 
 Rapport cumulatif du socle Islansia. Il ne constitue pas une release candidate et ne certifie aucune cible native. Chaque passe est datée ; une passe ultérieure ne lève une limite d’une passe précédente qu’avec une preuve rejouée sur l’arbre concerné.
 
+## Passe 5 — 2026-10-30 — étape B : cascade N1 et sortie N2
+
+Même machine, mêmes toolchains et même isolation. Aucune session graphique, aucun adaptateur natif réel, aucun pleamar lancé.
+
+### Ce qui a été implémenté dans le noyau
+
+- `safe_mode::PreexistingRecord` : inventaire de l’état préexistant, à enregistrer avant la première suspension des surfaces natives. Trois états : `Unknown` (fichier absent, tronqué, de format futur, à champ inconnu ou incohérent ; rien n’est déduit), `Absent` (absence confirmée explicitement) et `Present` (jeton de restauration des surfaces natives). L’inventaire est écrit une seule fois, en 0600 par le module atomique : un second enregistrement est refusé pour ne jamais perdre le jeton ; `clear` sert après la restauration au stop ou à la désinstallation.
+- `safe_mode::run_n1` : ordre de `RESTORE.md` et `CURSOR.md`. D’abord la restauration de la configuration préexistante par l’adaptateur ; sinon la génération précédente, après health check ; sinon la roue figée marea-plm, seulement si le vide initial est confirmé. Chaque échec passe à l’étape suivante et est consigné avec un message filtré. La roue figée est refusée lorsqu’une configuration préexistante existe ou que le vide n’est pas confirmé.
+- `safe_mode::write_n2_report` : rapport Markdown filtré, écrit en 0600 et lisible depuis un TTY. Il liste les tentatives N1 et les générations valides, indique qu’aucun snapshot n’a été restauré et renvoie à `RESTORE.md`.
+- `GenerationStore::rollback_with_health_check` : la génération précédente passe le health check avant la bascule. Lacune comblée : le retour arrière basculait sans contrôler le payload. `rollback()` garde son contrat.
+- `GenerationStore::valid_generations` : générations au manifeste et à l’inventaire valides, de la plus récente à la plus ancienne.
+
+### Tests ajoutés (12)
+
+| Scénario | Résultat vérifié |
+| --- | --- |
+| Inventaire absent, tronqué, de format futur, à champ inconnu ou incohérent | `Unknown` |
+| Second enregistrement de l’inventaire | Refusé (`Conflict`), jeton conservé ; fichier en 0600 |
+| Configuration préexistante restaurable | Restaurée en premier et à l’identique ; pointeur de génération et roue figée intacts |
+| Restauration native impossible (adaptateur non sondé) | Échec consigné, puis génération précédente après health check |
+| Configuration préexistante sans génération valide | N1 épuisé ; roue figée jamais lancée |
+| Vide initial non confirmé sans génération | N1 épuisé ; roue figée jamais lancée |
+| Vide confirmé, sans puis avec génération précédente | marea-plm lancée ; puis génération précédente préférée à marea-plm |
+| Health check refusé et roue figée en échec | Pointeur inchangé, N1 épuisé, aucun processus restant |
+| Rapport N2 | Seul fichier écrit, en 0600 ; absence de snapshot et `RESTORE.md` mentionnées ; chemin personnel et jeton factices filtrés |
+| Chaîne complète | Trois crashs en 30 s, N1 épuisé, N2, plus aucune relance, rapport écrit |
+| `rollback_with_health_check` | Le health check reçoit le payload précédent ; un refus laisse le pointeur |
+| `valid_generations` | Génération corrompue exclue ; ordre du plus récent au plus ancien |
+
+Registre des risques : #101 et #151 sont reliés à ces tests (statut partiel) et #27 reçoit le test de chaîne. Six entrées sont désormais liées ; le validateur l’indique (`risk_evidence_linked: 6`).
+
+### Non fait dans cette passe
+
+- Raccordement de la cascade à `islansia.sh safe-mode` et à un watchdog : le lanceur n’exécute toujours que la roue figée fournie explicitement.
+- Enregistrement réel de l’inventaire au premier lancement, avec détection des shells existants.
+- Restauration native réelle : les adaptateurs réels refusent encore `config_suspend_restore`.
+- Lancement réel de pleamar figé avec marea-plm, basculement effectif vers un TTY, popup d’avertissement.
+
+### Rejeu final de la passe 5
+
+| Commande | Code |
+| --- | ---: |
+| `python3 scripts/validate_artifacts.py` (`risk_evidence_linked: 6`) | 0 |
+| `bash -n islansia.sh` et `shellcheck islansia.sh` | 0 |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo test --workspace --locked` (99 réussis : 92 du noyau, 7 de la CLI) | 0 |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 |
+| rustfmt, `cargo check` et Clippy de l’application Paramètres, `--locked` | 0 |
+| `pleamar --check shell/island.plm` et `shell/safe-mode.plm` | 0 |
+
+Aucun fichier n’a été écrit dans les répertoires `HOME`/`XDG_*` isolés.
+
 ## Passe 4 — 2026-10-30 — étape B : filets de sécurité hors session graphique
 
 Même machine, mêmes toolchains et même isolation que les passes 2 et 3. Aucune session graphique, aucun pleamar lancé, aucune configuration réelle touchée.

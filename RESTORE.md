@@ -20,6 +20,8 @@ L’ordre fonctionnel attendu est :
 2. sinon, proposer la dernière génération valide après contrôle explicite ;
 3. utiliser la scène `marea-plm` figée **uniquement** lorsque l’absence de configuration préexistante est confirmée.
 
+Le noyau implémente cet ordre (`safe_mode::run_n1`) et le teste hors session graphique. Un inventaire de l’état préexistant absent ou illisible interdit la roue figée, et une configuration préexistante n’est jamais remplacée par marea-plm. Le lanceur n’utilise pas encore cette cascade : la commande ci-dessous reste la seule route exécutable, pour la roue figée uniquement.
+
 Le lanceur exige donc :
 
 ```bash
@@ -32,7 +34,7 @@ Cette commande ne télécharge aucun runtime et ne prétend pas restaurer une co
 
 ### N2 — TTY
 
-Le niveau N2 est une sortie vers une session TTY contrôlée par l’utilisateur. Aucun snapshot système, Global Theme avec layout ou retour arrière natif n’est appliqué automatiquement. Le basculement TTY réel reste à tester sur machine jetable.
+Le niveau N2 est une sortie vers une session TTY contrôlée par l’utilisateur. Aucun snapshot système, Global Theme avec layout ou retour arrière natif n’est appliqué automatiquement. Le noyau sait écrire un rapport N2 filtré, en 0600, qui liste les tentatives N1 et les générations Islansia valides. Le basculement TTY réel reste à tester sur machine jetable.
 
 ## Générations et retour arrière
 

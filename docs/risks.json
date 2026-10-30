@@ -270,7 +270,8 @@
           "crates/islansia-core/src/supervisor.rs::trois_crashs_en_trente_secondes_passent_a_n1",
           "crates/islansia-core/src/supervisor.rs::fenetre_de_crash_bornee_et_backoff_borne",
           "crates/islansia-core/src/supervisor.rs::le_redemarrage_attend_l_echeance_du_backoff",
-          "crates/islansia-core/src/supervisor.rs::trois_crashs_rapides_arretent_les_relances_en_n1_puis_n2"
+          "crates/islansia-core/src/supervisor.rs::trois_crashs_rapides_arretent_les_relances_en_n1_puis_n2",
+          "crates/islansia-core/src/safe_mode.rs::trois_crashs_puis_n1_epuise_puis_n2_avec_rapport"
         ],
         "verified_on": "2026-10-30",
         "limits": "Backoff et passage en N1 testés avec un simulateur et des processus sleep ; le Safe Mode lui-même, pleamar et la session graphique ne sont pas testés."
@@ -1404,7 +1405,17 @@
       "mitigation": "Stratégie de secours : fallback N1 (marea figée si aucune configuration préexistante, sinon restauration config/panneaux) → générations atomiques → snapshots BTRFS/snapper (restauration **manuelle par l'utilisateur**, documentée dans RESTORE.md — jamais automatisée)",
       "documentary_status": "Non décrit",
       "sources": [],
-      "implementation_evidence": "not_revalidated_by_this_repository"
+      "implementation_evidence": {
+        "status": "partiellement_testee_hors_session",
+        "tests": [
+          "crates/islansia-core/src/safe_mode.rs::restauration_native_impossible_puis_derniere_generation_valide",
+          "crates/islansia-core/src/safe_mode.rs::health_check_refuse_laisse_le_pointeur_et_passe_a_la_suite",
+          "crates/islansia-core/src/safe_mode.rs::n2_rapport_tty_filtre_sans_snapshot",
+          "crates/islansia-core/src/safe_mode.rs::trois_crashs_puis_n1_epuise_puis_n2_avec_rapport"
+        ],
+        "verified_on": "2026-10-30",
+        "limits": "Cascade et rapport N2 testés hors session ; basculement réel vers un TTY et procédure manuelle de snapshot non exécutés."
+      }
     },
     {
       "id": 102,
@@ -2143,7 +2154,18 @@
       "mitigation": "Restaurer d’abord la dernière génération utilisateur valide ; roue de secours seulement sans configuration préexistante ; aucune suppression silencieuse.",
       "documentary_status": "Prévention",
       "sources": [],
-      "implementation_evidence": "not_revalidated_by_this_repository"
+      "implementation_evidence": {
+        "status": "partiellement_testee_hors_session",
+        "tests": [
+          "crates/islansia-core/src/safe_mode.rs::configuration_preexistante_jamais_remplacee_par_marea",
+          "crates/islansia-core/src/safe_mode.rs::vide_initial_non_confirme_interdit_marea",
+          "crates/islansia-core/src/safe_mode.rs::marea_seulement_dans_le_vide_confirme_et_apres_les_generations",
+          "crates/islansia-core/src/safe_mode.rs::inventaire_enregistre_une_seule_fois_en_0600",
+          "crates/islansia-core/src/safe_mode.rs::configuration_preexistante_restauree_en_premier_sans_toucher_aux_generations"
+        ],
+        "verified_on": "2026-10-30",
+        "limits": "Logique de cascade avec adaptateur simulé et processus factices ; aucun adaptateur natif ne restaure encore de surfaces réelles et la roue figée n’est pas lancée."
+      }
     },
     {
       "id": 152,
