@@ -2,6 +2,81 @@
 
 Rapport cumulatif du socle Islansia. Il ne constitue pas une release candidate et ne certifie aucune cible native. Chaque passe est datée ; une passe ultérieure ne lève une limite d’une passe précédente qu’avec une preuve rejouée sur l’arbre concerné.
 
+## Passe 3 — 2026-10-30 — étape A (pleamar), tests CLI automatiques et CI
+
+Même machine et même isolation que la passe 2. Accord explicite de l’utilisateur pour charger les sources amont de pleamar.
+
+### pleamar au commit épinglé
+
+- Source : `https://github.com/k4ditano/pleamar.git`, récupérée par `git fetch --depth 1` du commit `0fe8d911f3c06542022bc9ccdbe60a7204e11eb6` ; `git rev-parse HEAD` confirme ce commit. Copie conservée hors du dépôt Islansia, dans un dossier voisin, pour que `rust-toolchain.toml` (1.65.0) ne s’y applique pas.
+- Licence : `LICENSE` BSD 3-Clause (« Copyright (c) 2026, Abel »), conforme à `versions.lock`.
+- `Cargo.toml` : crate `pleamar` 0.4.31, édition 2024, `Cargo.lock` amont présent, aucun fichier `rust-toolchain`. L’exemple documentaire 0.4.13 n’est pas la version du runtime.
+- Construction : `cargo +stable build --release --locked` (Rust 1.99.1) → code 0 en 1 min 06 s, sans avertissement affiché.
+- Bibliothèques liées à la construction : Luau compilé depuis ses sources C++ (bibliothèques statiques et `libstdc++`), `xkbcommon` via `smithay-client-toolkit`, PAM déclaré par `src/platform/auth.rs` pour l’écran de verrouillage. Wayland est chargé à l’exécution (`wayland-sys` sans lien ni pkg-config). Aucun paquet supplémentaire n’a été nécessaire sur cette machine : `pam-devel`, `libxkbcommon-devel` et `gcc-c++` étaient déjà installés.
+- Binaire : `pleamar --version` → `pleamar 0.4.31 · language 0.4` (code 0) ; SHA-256 `1e76b838eb43e7040f2b4214a4490406a593a6364b33a6055552cf7d44407b90` ; 32 722 880 octets. Cette empreinte dépend de la toolchain et de la machine ; aucune reproductibilité au bit près n’est revendiquée.
+
+### Aide réelle et portée de `--check`
+
+- L’aide réelle a été lue avant tout usage : `pleamar --help` l’affiche (code 2, option inconnue) et décrit `--check FILE` comme « reads a scene, says whether it is fine, and exits ».
+- Lecture du code au commit épinglé : `--check` est traité dans l’analyse des arguments, avant le démarrage du moteur ; il n’ouvre aucune fenêtre et n’atteint pas le rafraîchissement des fichiers d’agents. Les écritures de fichiers du lecteur de scènes, des shaders, de Luau et du texte se trouvent toutes dans des modules `#[cfg(test)]`.
+- `HOME` et `XDG_*` isolés : aucun fichier écrit par les commandes `pleamar` ci-dessous.
+
+| Commande | Attendu | Obtenu | Code |
+| --- | --- | --- | ---: |
+| `pleamar --check shell/island.plm` | Scène acceptée | `ok · 2 properties, 24 instructions, 0 layers, 16 rules, 4 zones, 0 gestures` | 0 |
+| `pleamar --check shell/safe-mode.plm` | Scène acceptée | `ok · 0 properties, 3 instructions, 0 layers, 0 rules, 0 zones, 0 gestures` | 0 |
+| `pleamar --check shell/palette.plm` | Bibliothèque validée | Refus explicite : « this is a library: it is not opened, it is imported from a scene » | 1 |
+| Copie temporaire : `palette.plm` sans `ink`, puis `--check island.plm` | Refus | Refus aux lignes qui utilisent `ink` | 1 |
+| Copie temporaire : erreur de syntaxe dans `island.plm` | Refus | Refus avec ligne et colonne | 1 |
+| Copie temporaire : `text media.title` sans service `media` déclaré | Refus | « there is no text called 'media.title' » | 1 |
+
+`palette.plm` est une bibliothèque : le binaire refuse par conception de l’ouvrir seule, et elle est validée à travers `island.plm`, comme le montre le premier test négatif. La scène minimale ne peut pas utiliser un service non déclaré.
+
+Non validé par le moteur dans cette passe : la logique `shell/island.luau`. pleamar la charge par convention à côté de `island.plm`, uniquement au lancement réel de la scène ; `--check` ne la compile pas. Les points 5 à 7 de l’étape A (exécution Luau, démarrage, arrêt, double lancement, PID réutilisé, processus absent, scène invalide au lancement, refus face à un autre shell) exigent une session Wayland jetable et n’ont pas été exécutés.
+
+Observations pour les étapes suivantes :
+
+- Une scène lancée (pas `--check`) appelle `skill::refresh_quietly()`, qui réécrit les fichiers `SKILL.md` d’agents uniquement si un skill pleamar d’une autre version y est déjà installé. À contrôler avant tout `launch`, au titre de l’absence d’écriture hors du périmètre Islansia.
+- pleamar se relance lui-même (`exec`) quand son binaire change sur disque, sauf avec `PLEAMAR_NO_RELAUNCH=1`. Le superviseur et le runtime figé de secours devront en tenir compte.
+- Dans `crates/islansia-core/src/generation.rs`, `IslansiaError::UnsafePath` reçoit le chemin source absolu d’un lien symbolique refusé, alors que `error.rs` affirme qu’aucune donnée privée n’apparaît dans les messages. Contradiction à traiter avec un test de régression lors de l’étape des filets de sécurité.
+
+### Tests CLI automatiques
+
+`crates/islansia-cli/tests/cli.rs` ajoute sept tests d’intégration qui exécutent le binaire `islansia` avec un environnement vidé (`env_clear`) et des `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` et `TMPDIR` temporaires, puis vérifient qu’aucun fichier n’y a été écrit :
+
+- `check-config` accepte `config/default.json` ;
+- `default-config` est identique à `config/default.json` ;
+- JSON tronqué, champ inconnu, schéma futur, spectre à 120 Hz et fichier absent sont refusés avec le code 2, sans chemin dans le message ;
+- une configuration v0 est migrée en mémoire sans réécriture du fichier ;
+- `detect` n’exporte aucun des marqueurs secrets placés dans `HYPRLAND_INSTANCE_SIGNATURE`, `WAYLAND_DISPLAY` et `XDG_CURRENT_DESKTOP`, et laisse toutes les capacités `unknown` ;
+- hors session, `detect` ne suppose aucune capacité (`layer_shell` et `session_lock` indisponibles, aucune `available`) ;
+- une sous-commande non implémentée est refusée par la CLI (code 2).
+
+`tempfile` =3.8.1 devient une dépendance de développement de la CLI ; dans `Cargo.lock`, seule l’arête `islansia-cli` → `tempfile` est ajoutée, sans nouveau paquet.
+
+### CI
+
+Deux jobs ajoutés à `.github/workflows/ci.yml` :
+
+- `parametres` : Rust 1.65.0, paquets `pkg-config`, `libfontconfig-dev`, `libfreetype-dev`, `libexpat1-dev`, puis rustfmt, `cargo check --locked` et Clippy `-D warnings` de l’application Paramètres. La liste de paquets correspond aux seules bibliothèques liées par les scripts de construction (fontconfig, freetype, expat).
+- `scenes-pleamar` : Rust stable, paquets `pkg-config`, `g++`, `libxkbcommon-dev`, `libpam0g-dev`, construction de pleamar au dépôt et au commit lus dans `versions.lock` (commit vérifié par `git rev-parse`), puis `--version` et `--check` des deux scènes.
+
+Contrôles locaux du workflow : YAML lu par PyYAML (trois jobs) ; chaque bloc `run` passe `shellcheck -s bash` ; la lecture de `versions.lock` par la commande du job donne le dépôt et le commit attendus. Les jobs n’ont pas été exécutés (aucun dépôt distant) et les actions restent épinglées par étiquette, pas par empreinte de commit.
+
+### Rejeu final de la passe 3
+
+Rejoué après les commits de cette passe, avec `cargo` sans `+toolchain` (1.65.0 par `rust-toolchain.toml`) et l’isolation décrite plus haut.
+
+| Commande | Code |
+| --- | ---: |
+| `python3 scripts/validate_artifacts.py` | 0 |
+| `bash -n islansia.sh` et `shellcheck islansia.sh` | 0 |
+| `cargo fmt --all -- --check` | 0 |
+| `cargo test --workspace --locked` (64 réussis : 57 du noyau, 7 de la CLI) | 0 |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | 0 |
+| `cargo check` et Clippy de l’application Paramètres, `--locked` | 0 |
+| `pleamar --check shell/island.plm` et `shell/safe-mode.plm` | 0 |
+
 ## Passe 2 — 2026-10-30 — reprise sur machine de test
 
 Périmètre : première porte de sortie de `CURSOR.md` §7 (contrôles sans Rust, workspace principal, CLI, artefacts et compilation iced). Arbre de départ : contenu exact de `Islansia-socle(1).zip` (identique à `Islansia-socle.zip`, plus `CURSOR.md` et un renvoi dans `README.md`), suivi dans un dépôt git local, branche `dev`, sans dépôt distant.

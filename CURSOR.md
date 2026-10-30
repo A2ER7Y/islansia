@@ -596,7 +596,7 @@ Cocher ces actions dans l’ordre :
 - [x] Exécuter rustfmt, les tests du workspace et Clippy.
 - [x] Tester la CLI et régénérer les artefacts sur la machine de test.
 - [ ] Compiler iced, créer son verrou et tester la persistance en répertoire temporaire. — Compilation et verrou faits le 2026-10-30 ; persistance par l’interface à tester en session jetable.
-- [ ] Construire pleamar au commit épinglé et valider les scènes.
+- [x] Construire pleamar au commit épinglé et valider les scènes. — Fait le 2026-10-30 par `--check` ; la logique Luau se valide au lancement, avec l’étape suivante.
 - [ ] Tester le démarrage/arrêt minimal en session jetable.
 - [ ] Terminer les filets de sécurité et leurs fault injections.
 - [ ] Valider la géométrie réelle et l’accessibilité des Paramètres.

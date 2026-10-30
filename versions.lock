@@ -20,7 +20,9 @@ runtime_version_basis = "Cargo.toml_au_commit_epingle"
 rust_edition = "2024"
 language_version = "0.4"
 license = "BSD-3-Clause"
-status = "source_chargee_validation_locale_requise"
+build_toolchain = "1.99.1"
+tested_target = "ultramarine_44_x86_64_check_sans_lancement"
+status = "construit_localement_scenes_validees_par_check_le_2026-10-30_luau_et_cycle_de_vie_non_testes"
 
 [marea_plm]
 repository = "https://github.com/k4ditano/marea-plm.git"
