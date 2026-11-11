@@ -3,4 +3,9 @@ library IslansiaPalette {
     let coal = #15181d
     let ink = #f2f4f8
     let accent = #8bd5ca
+    let surface = #1e222a
+    let subdued = #6b7280
+    let warning = #f5a97f
+    let success = #a6da95
+    let overlay = #0d1014
 }

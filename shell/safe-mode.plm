@@ -1,7 +1,75 @@
-// Scène de secours locale minimale ; marea-plm figée reste la route N1 prévue.
+// Scène de secours locale — cascade N1/N2 (Architecture §4.1).
+//
+// N1 (fact level = 0, défaut) : 3 crashs en 30 s — avertissement, roue de
+//     secours ou restauration déjà tentée par la CLI (`run_n1`).
+// N2 (fact level = 1) : session graphique perdue — dernier affichage ; le
+//     rapport TTY (0600, filtré) a déjà été écrit par `write_n2_report`.
+//
+// Le superviseur pousse les niveaux sans redémarrer la scène :
+//   pleamar --say safe-mode "emit enter_n2"
+//
+// La logique `safe-mode.luau` incrémente `fact.beat` toutes les 2 s : un
+// superviseur peut vérifier que la scène répond avec
+//   pleamar --say safe-mode "get beat"   (la valeur doit avancer)
+//
+// CONTRAINTE BANC (session_jetable.sh A11/A12) : ce fichier est copié SEUL
+// dans la roue figée — aucun `import`, uniquement des hex littéraux
+// (palette : coal #15181d, ink #f2f4f8, subdued #6b7280,
+//  warning #f5a97f, success #a6da95).
 scene IslansiaSafeMode {
-    surface { size: 560, 120; anchor: center; screens: all }
-    box { from: 0, 0; size: 560, 120; corner: 20; color: #1b1e24 }
-    text "Islansia — mode sans plugins ni mods" { at: 280, 45; anchor: center; size: 17; color: #f2f4f8 }
-    text "La restauration native exige l’adaptateur de votre compositeur." { at: 280, 78; anchor: center; size: 12; color: #f2f4f8 }
+    surface { size: 640, 150; anchor: center; screens: all }
+
+    fact level = 0
+    fact beat = 0
+
+    event enter_n1
+    event enter_n2
+
+    on enter_n1 { level = 0 }
+    on enter_n2 { level = 1 }
+
+    // Clic droit : aucune action — la règle vide désactive la sortie de secours
+    // de pleamar (compiler.rs:7629, wayland.rs:1871 ; doc 11-language-reference.md:1552),
+    // sinon un vrai clic droit ferme la roue de secours.
+    on press right fond { }
+
+    // Fond + bande d'état (orange N2, verte N1)
+    box fond {
+        from: 0, 0; size: 640, 150; corner: 18; color: #1b1e24
+        label: "Fond du mode sans échec"
+    }
+    box { from: 0, 0; size: 640, 6; color: #f5a97f; show: level == 1 }
+    box { from: 0, 0; size: 640, 6; color: #a6da95; show: level == 0 }
+
+    // Pastille de niveau
+    box { from: 18, 18; size: 10, 10; corner: 5; color: #f5a97f; show: level == 1 }
+    box { from: 18, 18; size: 10, 10; corner: 5; color: #a6da95; show: level == 0 }
+
+    // --- N1 : avertissement, shell sans plugins ni mods ---
+    text "Islansia — mode sans échec (N1)" {
+        at: 320, 42; anchor: center; size: 17; color: #f2f4f8
+        show: level == 0
+    }
+    text "Sans plugins ni mods ; la restauration native exige l’adaptateur du compositeur." {
+        at: 320, 72; anchor: center; size: 12; color: #f2f4f8
+        show: level == 0
+    }
+    text "Rapport de diagnostic filtré : islansia.sh debug-report" {
+        at: 320, 96; anchor: center; size: 12; color: #6b7280
+        show: level == 0
+    }
+
+    // --- N2 : fin du chemin graphique, lecture TTY ---
+    text "Islansia — session graphique perdue (N2)" {
+        at: 320, 42; anchor: center; size: 17; color: #f2f4f8
+        show: level == 1
+    }
+    text "Le rapport N2 (0600) attend dans XDG_STATE_HOME/islansia — à lire depuis un TTY." {
+        at: 320, 72; anchor: center; size: 12; color: #f2f4f8
+        show: level == 1
+    }
+    text "Aucun snapshot restauré automatiquement : procédure dans RESTORE.md." {
+        at: 320, 96; anchor: center; size: 12; color: #6b7280
+        show: level == 1
+    }
 }

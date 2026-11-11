@@ -1,0 +1,126 @@
+// Maquette — Dock en 5 sections (spec §7). Proposition, PAS une scène chargée :
+// islansia.sh ne lance que island.plm ; ce fichier n'existe que pour la
+// revue visuelle et le --check. Aucun état réel n'y est branché.
+//
+// Contrat §7 (spec) : le dock n'affiche QUE les fenêtres GUI ouvertes
+// (visibles ou minimisées) ; fermée = disparaît immédiatement ; dock vide =
+// même taille que la capsule (48 px ici, capsule compacte 44). Sections :
+//   1 launcher (extrême gauche) · 2 ws1 · 3 ws2 · 4 autres ws · 5 utilitaires
+//
+// Conventions mesurées respectées : pas d'`anchor` sur box (centrage calculé),
+// `if()` seulement dans `let`/`follow`, aucune opacité animée par ressort,
+// zones de clic nommées avec `label`, barres de section = boxes simples.
+import "palette.plm"
+
+scene IslansiaDockMaquette {
+    surface { size: full, 96; anchor: bottom; margin: 0; reserve: 0; screens: each }
+
+    fact launcher_open = false
+    fact ws1_apps = 2
+    fact ws2_apps = 0
+    fact wsx_apps = 1
+
+    let bar_h = 48
+    let bar_y = 44
+    let bar_w = screen.width * 46%
+    let bar_x = screen.width * 50% - bar_w / 2
+    let pad = 14
+    let icon = 36
+    let slot = 28
+    let util = 30
+    let gap = 6
+    let sep_gap = 10
+    let sep_h = 32
+    let sep_y = bar_y + (bar_h - sep_h) / 2
+
+    // Occupations maquette : opacités dérivées des facts (pas de ressort).
+    let occ_full = 100%
+    let occ_empty = 22%
+    let ws1_dot0 = if(ws1_apps >= 1, occ_full, occ_empty)
+    let ws1_dot1 = if(ws1_apps >= 2, occ_full, occ_empty)
+    let ws1_dot2 = if(ws1_apps >= 3, occ_full, occ_empty)
+    let ws2_dot0 = if(ws2_apps >= 1, occ_full, occ_empty)
+    let ws2_dot1 = if(ws2_apps >= 2, occ_full, occ_empty)
+    let ws2_dot2 = if(ws2_apps >= 3, occ_full, occ_empty)
+    let wsx_dot0 = if(wsx_apps >= 1, occ_full, occ_empty)
+    let wsx_dot1 = if(wsx_apps >= 2, occ_full, occ_empty)
+    let wsx_dot2 = if(wsx_apps >= 3, occ_full, occ_empty)
+
+    // Positions en chaîne (toutes dérivées de bar_x, responsive en %).
+    let s1_x = bar_x + pad
+    let sep1_x = s1_x + icon + sep_gap
+    let s2_x = sep1_x + sep_gap + 2
+    let sep2_x = s2_x + slot * 3 + gap * 2 + sep_gap
+    let s3_x = sep2_x + sep_gap + 2
+    let sep3_x = s3_x + slot * 3 + gap * 2 + sep_gap
+    let s4_x = sep3_x + sep_gap + 2
+    let sep4_x = s4_x + slot * 3 + gap * 2 + sep_gap
+    let s5_x = sep4_x + sep_gap + 2
+
+    // Fond du dock (pilule) + liseré accent discret
+    box { from: bar_x, bar_y; size: bar_w, bar_h; corner: bar_h / 2; color: coal; opacity: 94% }
+    box { from: bar_x, bar_y; size: bar_w, bar_h; corner: bar_h / 2; color: accent; opacity: 3% }
+
+    // — Section 1 : launcher unifié —
+    box launcher_btn {
+        from: s1_x, bar_y + (bar_h - icon) / 2
+        size: icon, icon; corner: icon / 2; color: accent
+        label: "Launcher unifié"
+        cursor: pointer
+    }
+    box { from: s1_x + 10, bar_y + (bar_h - icon) / 2 + 10; size: icon - 20, 4; corner: 2; color: coal; opacity: 60% }
+
+    // — Séparateurs animés (opacité fixe ; section vide = séparation nette) —
+    box { from: sep1_x, sep_y; size: 2, sep_h; corner: 1; color: subdued; opacity: 40% }
+    box { from: sep2_x, sep_y; size: 2, sep_h; corner: 1; color: subdued; opacity: 40% }
+    box { from: sep3_x, sep_y; size: 2, sep_h; corner: 1; color: subdued; opacity: 40% }
+    box { from: sep4_x, sep_y; size: 2, sep_h; corner: 1; color: subdued; opacity: 40% }
+
+    // — Section 2 : applications du workspace 1 —
+    box { from: s2_x, bar_y + (bar_h - slot) / 2; size: slot, slot; corner: slot / 2; color: accent; opacity: ws1_dot0; label: "ws1 app 1" }
+    box { from: s2_x + slot + gap, bar_y + (bar_h - slot) / 2; size: slot, slot; corner: slot / 2; color: accent; opacity: ws1_dot1; label: "ws1 app 2" }
+    box { from: s2_x + (slot + gap) * 2, bar_y + (bar_h - slot) / 2; size: slot, slot; corner: slot / 2; color: accent; opacity: ws1_dot2; label: "ws1 app 3" }
+
+    // — Section 3 : applications du workspace 2 —
+    box { from: s3_x, bar_y + (bar_h - slot) / 2; size: slot, slot; corner: slot / 2; color: accent; opacity: ws2_dot0; label: "ws2 app 1" }
+    box { from: s3_x + slot + gap, bar_y + (bar_h - slot) / 2; size: slot, slot; corner: slot / 2; color: accent; opacity: ws2_dot1; label: "ws2 app 2" }
+    box { from: s3_x + (slot + gap) * 2, bar_y + (bar_h - slot) / 2; size: slot, slot; corner: slot / 2; color: accent; opacity: ws2_dot2; label: "ws2 app 3" }
+
+    // — Section 4 : applications des workspaces 3+ —
+    box { from: s4_x, bar_y + (bar_h - slot) / 2; size: slot, slot; corner: slot / 2; color: accent; opacity: wsx_dot0; label: "ws+ app 1" }
+    box { from: s4_x + slot + gap, bar_y + (bar_h - slot) / 2; size: slot, slot; corner: slot / 2; color: accent; opacity: wsx_dot1; label: "ws+ app 2" }
+    box { from: s4_x + (slot + gap) * 2, bar_y + (bar_h - slot) / 2; size: slot, slot; corner: slot / 2; color: accent; opacity: wsx_dot2; label: "ws+ app 3" }
+
+    // — Section 5 : utilitaires (extrême droite) —
+    box util_clipboard {
+        from: s5_x, bar_y + (bar_h - util) / 2
+        size: util, util; corner: util / 2; color: surface
+        label: "Presse-papiers"
+        cursor: pointer
+    }
+    box util_bluetooth {
+        from: s5_x + util + gap, bar_y + (bar_h - util) / 2
+        size: util, util; corner: util / 2; color: surface
+        label: "Bluetooth"
+        cursor: pointer
+    }
+    box util_volume {
+        from: s5_x + (util + gap) * 2, bar_y + (bar_h - util) / 2
+        size: util, util; corner: util / 2; color: surface
+        label: "Volume"
+        cursor: pointer
+    }
+
+    // Aperçu du launcher (§7.2) — simple accueil de maquette, pas le launcher.
+    text "Maquette — launcher unifié : apps + jeux en cercle (spec §7.2)" {
+        at: screen.width * 50%, 22
+        anchor: center; size: screen.width * 0.6%
+        color: subdued
+        show: launcher_open
+    }
+
+    on press launcher_btn { toggle launcher_open }
+    // Clic droit : aucune action — la règle vide désactive la sortie de secours
+    // de pleamar (compiler.rs:7629, wayland.rs:1871 ; doc 11-language-reference.md:1552).
+    on press right launcher_btn { }
+}

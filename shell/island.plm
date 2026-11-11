@@ -1,4 +1,19 @@
-// Socle minimal Islansia. Aucun service natif non déclaré n’est utilisé.
+// Islansia — trapèze arrondi, modes multiples, index en bas.
+// Modes (molette): 0=Horloge, 1=Lecteur, 2=Notifications, 3=Appel
+// Une seule instance de texte par élément : la position, taille et style
+// sont pilotés par des `prop` ~calm dérivées de `expanded` → transitions fluides.
+//
+// UNITÉS — vérifié sur pleamar 0.4.31 (src/language/tokens.rs:67-73) :
+//   `X%` vaut X/100 : c'est un NOMBRE, `100%` vaut 1.0. Il n'existe AUCUNE
+//   unité « pourcentage de l'écran » (UNITS = px, %, deg, ms, s).
+//   Tout `/ 100%` écrit ici auparavant était donc une opération neutre (÷ 1.0),
+//   supprimée sans changer un pixel. Deux bases seulement, tout le reste en % :
+//     - horizontal : screen.width → `screen.width * X%` (1920 : 1 % = 19.2 px)
+//     - vertical   : panel_h_px   → `panel_h_px * Y%`   (seule base verticale :
+//                    `screen.height` = hauteur de SURFACE = 128, pas du moniteur)
+//   Seule exception en px : `surface size: full, 128` — la hauteur de surface
+//   n'accepte pas d'expression (mesuré : `size: full, screen.width * 6.67%`
+//   répond « expected a number here »).
 import "palette.plm"
 
 scene Islansia {
@@ -8,53 +23,519 @@ scene Islansia {
         margin: 0
         reserve: 0
         screens: each
+        // V3 : `on key Escape` ne reçoit rien d'un compositeur si la surface ne
+        // demande pas le clavier (docs pleamar 11-language-reference.md:466 et
+        // 09-language-v0.md:279). `on_demand` : le compositeur le donne au clic
+        // sur l'île, et le reprend dès qu'elle se replie.
+        keyboard: on_demand while expanded
     }
 
-    permissions { services: "clock" }
+    permissions { services: "clock", "media", "media.*", "files" }
     service clock { time: text = "--:--"; date: text }
+    service media {
+        playing: bool = false
+        title: text = ""
+        artist: text = ""
+        length: number = 0
+        position: number = 0
+        rate: number = 1
+        can_seek: bool = false
+    }
 
+    fact color_hl = 0
+    fact color_hr = 0
+    fact color_bl = 0
+    fact color_br = 0
+    // Composantes RGB des 4 zones (le Luau écrit color_hl_R etc., le .plm les lit via rgb())
+    fact color_hl_R = 0
+    fact color_hl_G = 0
+    fact color_hl_B = 0
+    fact color_hr_R = 0
+    fact color_hr_G = 0
+    fact color_hr_B = 0
+    fact color_bl_R = 0
+    fact color_bl_G = 0
+    fact color_bl_B = 0
+    fact color_br_R = 0
+    fact color_br_G = 0
+    fact color_br_B = 0
+    // Énergie moyenne LISSÉE par le Luau (moyenne mobile). Elle pilote des
+    // opacités : une valeur crue écrite 10 fois par seconde faisait changer la
+    // couleur du fond d'un mode à l'autre — c'était le clignotement signalé.
+    fact color_avg = 0
+    // Bandes CAVA brutes (binding direct TipSpectrum, pas de spring)
+    fact band_0 = 0
+    fact band_1 = 0
+    fact band_2 = 0
+    fact band_3 = 0
+    fact band_4 = 0
+    fact band_5 = 0
+    fact band_6 = 0
+    fact band_7 = 0
+    fact band_8 = 0
+    fact band_9 = 0
+    fact band_10 = 0
+    fact band_11 = 0
+    fact band_12 = 0
+    fact band_13 = 0
+    fact band_14 = 0
+    fact band_15 = 0
+    // Composantes RGB par bande TipSpectrum (token OKLCH, une couleur par barre)
+    fact band_0_R = 0
+    fact band_0_G = 0
+    fact band_0_B = 0
+    fact band_1_R = 0
+    fact band_1_G = 0
+    fact band_1_B = 0
+    fact band_2_R = 0
+    fact band_2_G = 0
+    fact band_2_B = 0
+    fact band_3_R = 0
+    fact band_3_G = 0
+    fact band_3_B = 0
+    fact band_4_R = 0
+    fact band_4_G = 0
+    fact band_4_B = 0
+    fact band_5_R = 0
+    fact band_5_G = 0
+    fact band_5_B = 0
+    fact band_6_R = 0
+    fact band_6_G = 0
+    fact band_6_B = 0
+    fact band_7_R = 0
+    fact band_7_G = 0
+    fact band_7_B = 0
+    fact band_8_R = 0
+    fact band_8_G = 0
+    fact band_8_B = 0
+    fact band_9_R = 0
+    fact band_9_G = 0
+    fact band_9_B = 0
+    fact band_10_R = 0
+    fact band_10_G = 0
+    fact band_10_B = 0
+    fact band_11_R = 0
+    fact band_11_G = 0
+    fact band_11_B = 0
+    fact band_12_R = 0
+    fact band_12_G = 0
+    fact band_12_B = 0
+    fact band_13_R = 0
+    fact band_13_G = 0
+    fact band_13_B = 0
+    fact band_14_R = 0
+    fact band_14_G = 0
+    fact band_14_B = 0
+    fact band_15_R = 0
+    fact band_15_G = 0
+    fact band_15_B = 0
     fact expanded = false
+    fact settings_open = false
+    fact mode = 0
+    // Progression du morceau, 0..1, écrite par le Luau (§6) : ancre MPRIS +
+    // horloge locale, donc elle avance même quand le lecteur ne signale rien.
+    fact media_progress = 0
+
     event toggle
     event safe_mode
+    event param
+    event mode_step ->
 
-    prop panel_width = 320 ~calm
-    prop panel_height = 56 ~calm
-    follow panel_width = if(expanded, 500, 320)
-    follow panel_height = if(expanded, 104, 56)
+    // Props structurales animées
+    prop panel_w_pct = 10% ~calm
+    prop panel_h_px = 44 ~calm
 
-    box hit {
-        from: screen.width / 2 - panel_width / 2, 8
-        size: panel_width, panel_height
-        corner: 24
+    // Largeurs disponibles animées
+    prop w_top = 0 ~calm
+    prop avail_w_mid = 0 ~calm
+    prop avail_w_bot = 0 ~calm
+
+    // Positions/tailles de texte animées
+    prop reader_title_y = 22 ~calm
+    prop reader_title_sz = 0 ~calm
+    prop reader_title_wt = 500 ~calm
+
+    prop reader_artist_y = 42 ~calm
+
+    // Barre progression: largeur en % de screen.width
+    prop reader_bar_show = 0 ~calm
+    prop reader_bar_w_pct = 8% ~calm
+
+    // Échelle des bandes musicales : pleine en expanded, mini en compact.
+    // `100%` vaut 1.0 → multiplie directement longueur et épaisseur.
+    prop bar_scale = 100% ~calm
+
+    follow panel_w_pct = if(expanded, 28%, 10%)
+    follow panel_h_px  = if(expanded, 120, 44)
+
+    follow w_top = screen.width * panel_w_pct
+    follow avail_w_mid = w_top - screen.width * 2%
+    follow avail_w_bot = w_top - screen.width * 4% * (panel_h_px - screen.width * 0.83%) / panel_h_px
+
+    // Titre: compact → centré y=milieu, petit; expanded → y=milieu-0.52%, plus gros
+    follow reader_title_y  = if(expanded, panel_h_px * 50% - screen.width * 0.52%, panel_h_px * 50%)
+    follow reader_title_sz = if(expanded, screen.width * 0.78%, screen.width * 0.7%)
+    follow reader_title_wt = if(expanded, 600, 500)
+
+    // Artiste: visible uniquement en expanded, positionné sous le titre
+    follow reader_artist_y = if(expanded, panel_h_px * 50% + screen.width * 0.52%, 0)
+
+    // Barre: visible uniquement en expanded, largeur en % responsive
+    follow reader_bar_show = if(expanded and media.length > 0, 1, 0)
+    follow reader_bar_w_pct = if(expanded, (avail_w_bot - screen.width * 1.04%) / screen.width, 0%)
+
+    follow bar_scale = if(expanded, 100%, 45%)
+
+    // Détection de clic dans le trapèze visible (Bug 1) :
+    // Les zone box pleamar 0.4.31 sont rectangulaires — pour qu'un clic dans
+    // les coins vides du rectangle ne déclenche pas l'île, la condition est
+    // écrite EN CLAIR dans chaque `while` et dans le `cursor:` de `hit`.
+    //
+    // Ne PAS passer par une `prop` intermédiaire : une `prop` de scène est
+    // PARTAGÉE entre les copies de `screens: each`, donc la copie 2 lisait la
+    // valeur calculée pour la copie 1 (mesuré : clic à 870,40 accepté alors
+    // que le bord de la copie 1 est à 899). Les `let` (tl_x, tr_x, sdx) et
+    // `pointer.*` restent par copie à l'évaluation d'une règle ou d'un
+    // `cursor:`, pas dans une `prop`.
+    //
+    // bords : gauche = tl_x + sdx*y/panel_h_px, droit = tr_x - sdx*y/panel_h_px
+    // (mêmes repères que les 2 `path` et que la `zone box`, qui part de tl_x).
+
+    // Opacités instantanées
+    let detail_opacity  = if(expanded, 100%, 0%)
+    let index_opacity   = if(expanded, 100%, 0%)
+
+    // --- Géométrie du trapèze (tout en % des deux bases) ---
+    let rt = screen.width * 0.42%          // 8 px à 1920
+    let rb = screen.width * 0.63%          // 12 px à 1920
+    let sdx = screen.width * 2%
+    let sL  = sqrt(sdx * sdx + panel_h_px * panel_h_px)
+    let ux  = sdx / sL
+    let uy  = panel_h_px / sL
+    let tl_x = screen.width * 50% - screen.width * panel_w_pct / 200%
+    let tr_x = screen.width * 50% + screen.width * panel_w_pct / 200%
+    let bl_x = tl_x + sdx
+    let br_x = tr_x - sdx
+
+    // Fond overlay — MÊME opacité dans tous les modes (8 %), MAIS limité à la
+    // boîte englobante du trapèze. Il couvrait `screen.width × screen.height`,
+    // donc la bande PLEINE LARGEUR s'assombrissait de 8 % hors de l'île quand
+    // expanded (mesuré : (29,31,34) → (28,30,33) = exactement 8 % de #0d1014).
+    // À l'intérieur de la boîte, rien ne change : le voile reste peint AVANT
+    // les deux `path` (ordre de rendu), sous le coal à 94 %.
+    let overlay_glow = if(expanded, 8%, 0%)
+    box {
+        from: tl_x, 0
+        size: screen.width * panel_w_pct, panel_h_px
+        color: overlay
+        opacity: overlay_glow
+    }
+
+    // Trapèze principal — fond `coal`
+    path {
+        move tl_x + rt, 0
+        line tr_x - rt, 0
+        curve tr_x - rt * ux, rt * uy via tr_x, 0
+        line br_x + rb * ux, panel_h_px - rb * uy
+        curve br_x - rb, panel_h_px via br_x, panel_h_px
+        line bl_x + rb, panel_h_px
+        curve bl_x - rb * ux, panel_h_px - rb * uy via bl_x, panel_h_px
+        line tl_x + rt * ux, rt * uy
+        curve tl_x + rt, 0 via tl_x, 0
+        close
         color: coal
         opacity: 94%
-        cursor: pointer
     }
-    text clock.time {
-        at: screen.width / 2, 35
-        anchor: center
-        size: 16
-        weight: 600
-        color: ink
-    }
-    text "Islansia — socle minimal" {
-        at: screen.width / 2, 70
-        anchor: center
-        size: 12
+    // Glow layer: même forme que le trapèze, couleur fixe (accent).
+    // Ne réagit PAS au spectre — seules les barres TipSpectrum utilisent band_N_R/G/B.
+    // Opacité pilotée par color_avg LISSÉ : 0% en silence, ~3% à pleine énergie.
+    path {
+        move tl_x + rt, 0
+        line tr_x - rt, 0
+        curve tr_x - rt * ux, rt * uy via tr_x, 0
+        line br_x + rb * ux, panel_h_px - rb * uy
+        curve br_x - rb, panel_h_px via br_x, panel_h_px
+        line bl_x + rb, panel_h_px
+        curve bl_x - rb * ux, panel_h_px - rb * uy via bl_x, panel_h_px
+        line tl_x + rt * ux, rt * uy
+        curve tl_x + rt, 0 via tl_x, 0
+        close
         color: accent
-        show: expanded
-    }
-    text "Capacités natives non certifiées par cette scène" {
-        at: screen.width / 2, 91
-        anchor: center
-        size: 10.5
-        color: ink
-        opacity: 65%
-        show: expanded
+        opacity: color_avg * 0.04%
     }
 
-    on toggle { toggle expanded }
-    on press hit { toggle expanded }
-    on key Escape { expanded = false }
-    on safe_mode { expanded = false }
+    // ====================================================================
+    // TipSpectrum : 16 bandes CAVA — 8 pointe gauche + 8 pointe droite.
+    //
+    // ORDRE DE RENDU : pleamar peint dans l'ordre d'écriture
+    // (11-language-reference.md:209). Ces barres étaient écrites AVANT les
+    // deux `path` du trapèze : elles passaient donc SOUS le `coal` à 94 %.
+    // Elles sont maintenant APRÈS les `path` — toujours devant l'île.
+    //
+    // ANIMATION : l'intensité reste la LONGUEUR (binding direct, aucun spring
+    // sur une valeur de spectre — §11), et le mouvement est un FONDU porté par
+    // l'opacité : `40% + band_N * 0.6%`. Pas de ressort : 16 ressorts sur des
+    // valeurs haute fréquence sont exactement ce que l'architecture interdit.
+    //
+    // VISIBILITÉ : tous les modes (`media.length > 0`), avec une version
+    // MINIATURE en compact via `bar_scale` (45 % de la longueur et de
+    // l'épaisseur). Elles restent devant le trapèze dans les deux tailles.
+    // ====================================================================
+    // Marges VERTICALES en % de panel_h_px (seule base verticale disponible) :
+    // en % de la largeur, elles dépassaient la hauteur du panneau en compact
+    // (44 px) et écrasaient la pile de barres à zéro.
+    // `sp_h` porte DÉJÀ `bar_scale` et un plancher de 0.1 % de la largeur : en
+    // compact la miniature ne doit jamais tomber sous le pixel (mesuré : sans
+    // le plancher, une hauteur de 0.69 px ne se voyait pas du tout).
+    let sp_h    = max(panel_h_px * 3.3% * bar_scale, screen.width * 0.10%)
+    let sp_gap  = screen.width * 0.10%     // marge au bord oblique  (2 px à 1920)
+    let sp_r    = panel_h_px * 1.7%        // marge haute dans la forme (2 px à 120)
+    let sp_b    = panel_h_px * 3.3%        // marge basse dans la forme (4 px à 120)
+    let sp_len  = screen.width * 1.5%      // longueur maximale           (29 px)
+    let sp_y0   = rt + sp_r
+    let sp_span = panel_h_px - rt - rb - sp_r - sp_b
+
+    // Pointe gauche — 8 barres ancrées sur le bord oblique gauche edge_l(y) = tl_x + sdx*y/panel_h_px.
+    // x_start = edge_l(y) + sp_gap, poussent vers la droite. y(N) = sp_y0 + sp_span * N/7
+    box { from: tl_x + sdx * (sp_y0 + sp_span * 0 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 0 / 7;
+          size: sp_len * band_0 / 100 * bar_scale, sp_h * bar_scale; color: rgb(band_0_R, band_0_G, band_0_B);
+          opacity: 40% + band_0 * 0.6%; show: media.length > 0 }
+    box { from: tl_x + sdx * (sp_y0 + sp_span * 1 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 1 / 7;
+          size: sp_len * band_1 / 100 * bar_scale, sp_h * bar_scale; color: rgb(band_1_R, band_1_G, band_1_B);
+          opacity: 40% + band_1 * 0.6%; show: media.length > 0 }
+    box { from: tl_x + sdx * (sp_y0 + sp_span * 2 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 2 / 7;
+          size: sp_len * band_2 / 100 * bar_scale, sp_h * bar_scale; color: rgb(band_2_R, band_2_G, band_2_B);
+          opacity: 40% + band_2 * 0.6%; show: media.length > 0 }
+    box { from: tl_x + sdx * (sp_y0 + sp_span * 3 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 3 / 7;
+          size: sp_len * band_3 / 100 * bar_scale, sp_h * bar_scale; color: rgb(band_3_R, band_3_G, band_3_B);
+          opacity: 40% + band_3 * 0.6%; show: media.length > 0 }
+    box { from: tl_x + sdx * (sp_y0 + sp_span * 4 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 4 / 7;
+          size: sp_len * band_4 / 100 * bar_scale, sp_h * bar_scale; color: rgb(band_4_R, band_4_G, band_4_B);
+          opacity: 40% + band_4 * 0.6%; show: media.length > 0 }
+    box { from: tl_x + sdx * (sp_y0 + sp_span * 5 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 5 / 7;
+          size: sp_len * band_5 / 100 * bar_scale, sp_h * bar_scale; color: rgb(band_5_R, band_5_G, band_5_B);
+          opacity: 40% + band_5 * 0.6%; show: media.length > 0 }
+    box { from: tl_x + sdx * (sp_y0 + sp_span * 6 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 6 / 7;
+          size: sp_len * band_6 / 100 * bar_scale, sp_h * bar_scale; color: rgb(band_6_R, band_6_G, band_6_B);
+          opacity: 40% + band_6 * 0.6%; show: media.length > 0 }
+    box { from: tl_x + sdx * (sp_y0 + sp_span * 7 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 7 / 7;
+          size: sp_len * band_7 / 100 * bar_scale, sp_h * bar_scale; color: rgb(band_7_R, band_7_G, band_7_B);
+          opacity: 40% + band_7 * 0.6%; show: media.length > 0 }
+
+    // Pointe droite — 8 barres ancrées sur le bord oblique droit edge_r(y) = tr_x - sdx*y/panel_h_px.
+    // x_end = edge_r(y) - sp_gap, poussent vers la gauche.
+    box { from: tr_x - sdx * (sp_y0 + sp_span * 0 / 7) / panel_h_px - sp_gap - sp_len * band_8 / 100 * bar_scale, sp_y0 + sp_span * 0 / 7;
+          size: sp_len * band_8 / 100 * bar_scale, sp_h * bar_scale; color: rgb(band_8_R, band_8_G, band_8_B);
+          opacity: 40% + band_8 * 0.6%; show: media.length > 0 }
+    box { from: tr_x - sdx * (sp_y0 + sp_span * 1 / 7) / panel_h_px - sp_gap - sp_len * band_9 / 100 * bar_scale, sp_y0 + sp_span * 1 / 7;
+          size: sp_len * band_9 / 100 * bar_scale, sp_h * bar_scale; color: rgb(band_9_R, band_9_G, band_9_B);
+          opacity: 40% + band_9 * 0.6%; show: media.length > 0 }
+    box { from: tr_x - sdx * (sp_y0 + sp_span * 2 / 7) / panel_h_px - sp_gap - sp_len * band_10 / 100 * bar_scale, sp_y0 + sp_span * 2 / 7;
+          size: sp_len * band_10 / 100 * bar_scale, sp_h * bar_scale; color: rgb(band_10_R, band_10_G, band_10_B);
+          opacity: 40% + band_10 * 0.6%; show: media.length > 0 }
+    box { from: tr_x - sdx * (sp_y0 + sp_span * 3 / 7) / panel_h_px - sp_gap - sp_len * band_11 / 100 * bar_scale, sp_y0 + sp_span * 3 / 7;
+          size: sp_len * band_11 / 100 * bar_scale, sp_h * bar_scale; color: rgb(band_11_R, band_11_G, band_11_B);
+          opacity: 40% + band_11 * 0.6%; show: media.length > 0 }
+    box { from: tr_x - sdx * (sp_y0 + sp_span * 4 / 7) / panel_h_px - sp_gap - sp_len * band_12 / 100 * bar_scale, sp_y0 + sp_span * 4 / 7;
+          size: sp_len * band_12 / 100 * bar_scale, sp_h * bar_scale; color: rgb(band_12_R, band_12_G, band_12_B);
+          opacity: 40% + band_12 * 0.6%; show: media.length > 0 }
+    box { from: tr_x - sdx * (sp_y0 + sp_span * 5 / 7) / panel_h_px - sp_gap - sp_len * band_13 / 100 * bar_scale, sp_y0 + sp_span * 5 / 7;
+          size: sp_len * band_13 / 100 * bar_scale, sp_h * bar_scale; color: rgb(band_13_R, band_13_G, band_13_B);
+          opacity: 40% + band_13 * 0.6%; show: media.length > 0 }
+    box { from: tr_x - sdx * (sp_y0 + sp_span * 6 / 7) / panel_h_px - sp_gap - sp_len * band_14 / 100 * bar_scale, sp_y0 + sp_span * 6 / 7;
+          size: sp_len * band_14 / 100 * bar_scale, sp_h * bar_scale; color: rgb(band_14_R, band_14_G, band_14_B);
+          opacity: 40% + band_14 * 0.6%; show: media.length > 0 }
+    box { from: tr_x - sdx * (sp_y0 + sp_span * 7 / 7) / panel_h_px - sp_gap - sp_len * band_15 / 100 * bar_scale, sp_y0 + sp_span * 7 / 7;
+          size: sp_len * band_15 / 100 * bar_scale, sp_h * bar_scale; color: rgb(band_15_R, band_15_G, band_15_B);
+          opacity: 40% + band_15 * 0.6%; show: media.length > 0 }
+
+    // Zone interactive pour clic + scroll
+    // Bug 1 corrigé : la condition du trapèze est écrite en clair dans les
+    // règles et dans le curseur (voir plus haut), pour rester par copie.
+    // Le curseur pointer est conditionnel : pointer quand le curseur est
+    // dans le trapèze, default sinon → pas de fausse main survolant du vide.
+    zone box hit {
+        from: tl_x, 0
+        size: screen.width * panel_w_pct, panel_h_px
+        cursor: if(pointer.x >= tl_x + sdx * pointer.y / panel_h_px and pointer.x <= tr_x - sdx * pointer.y / panel_h_px, pointer, default)
+        label: "Île Islansia"
+    }
+
+    // Index des modes — centré en bas du trapèze, horizontal
+    // Opacité des pastilles inactive boostée par l'énergie moyenne lissée
+    let idx_sz = screen.width * 0.31%          // 6 px à 1920
+    let idx_spacing = screen.width * 0.73%     // 14 px à 1920
+    let idx_y = panel_h_px - screen.width * 0.52%   // 10 px depuis le bas
+    let idx_total_w = idx_sz * 4 + idx_spacing * 3
+    let idx_x0 = screen.width * 50% - idx_total_w / 2
+    let idx_dim = 30% + color_avg * 0.2%   // 30% → ~50% selon énergie
+    box { from: idx_x0, idx_y; size: idx_sz, idx_sz; corner: idx_sz / 2; color: accent; opacity: index_opacity * if(mode == 0, 100%, idx_dim) }
+    box { from: idx_x0 + idx_sz + idx_spacing, idx_y; size: idx_sz, idx_sz; corner: idx_sz / 2; color: accent; opacity: index_opacity * if(mode == 1, 100%, idx_dim) }
+    box { from: idx_x0 + (idx_sz + idx_spacing) * 2, idx_y; size: idx_sz, idx_sz; corner: idx_sz / 2; color: accent; opacity: index_opacity * if(mode == 2, 100%, idx_dim) }
+    box { from: idx_x0 + (idx_sz + idx_spacing) * 3, idx_y; size: idx_sz, idx_sz; corner: idx_sz / 2; color: accent; opacity: index_opacity * if(mode == 3, 100%, idx_dim) }
+
+    // Point de statut — taille FIXE (0.42 % de la largeur, 8 px à 1920).
+    // Elle valait `8 + color_avg * 0.04` : sa TAILLE changeait à chaque écriture
+    // CAVA, ce qui faisait scintiller l'île. L'énergie ne pilote plus que des
+    // opacités, jamais une géométrie.
+    let dot_sz = screen.width * 0.42%
+    let dot_y  = screen.width * 0.31%
+    let dot_edge = tr_x - sdx * (dot_y + dot_sz) / panel_h_px
+    box {
+        from: dot_edge - screen.width * 0.31% - dot_sz, dot_y
+        size: dot_sz, dot_sz
+        corner: dot_sz / 2
+        color: success
+    }
+
+    // Barrette décorative — opacité boostée par l'énergie
+    // Opacité = pourcentage : `50` nu vaut 5000 % (opaque) → toujours écrit en `%`.
+    let bar_glow = if(expanded, (50% + color_avg * 0.5%), 0%)
+    box {
+        from: screen.width * 50% - screen.width * panel_w_pct / 200% + screen.width * 0.63%, screen.width * 0.10%
+        size: screen.width * panel_w_pct - screen.width * 1.26%, screen.width * 0.10%
+        corner: screen.width * 0.05%
+        color: accent
+        opacity: bar_glow
+    }
+
+    // ====================================================================
+    // CONTENU — UNE SEULE instance par élément, position/size via follow
+    // ====================================================================
+
+    // --- Titre long : boucle à SENS UNIQUE, sortie à DROITE, réentrée à GAUCHE ---
+    // Le titre glisse de gauche à droite à vitesse CONSTANTE, sort complètement
+    // par la droite, puis réapparaît par la gauche. Aucun retour en arrière :
+    // l'ancien moteur faisait 60 px/s à l'aller et 80 px/s au retour, et
+    // recalculait sa durée une seule fois au départ → la vitesse changeait
+    // « de l'arrière vers le devant ».
+    //
+    // AUCUN `clip` : le découpage se fait PAR LETTRE avec `letter_opacity`
+    // (11-language-reference.md:1143 ; `letter` et `letters` fournis par le
+    // rendu). Un `clip` tranchait un glyphe au bord de la fenêtre ; ici chaque
+    // lettre est soit entière, soit en fondu, jamais coupée.
+    //
+    // `title_phase` est une FRACTION 0..1 écrite par le Luau à 60 Hz ; toute la
+    // géométrie (fenêtre, trajet, fondu) se calcule ici, dans les deux bases.
+    measure title_w
+
+    fact title_phase = 0
+    fact title_w_px = 0
+    fact title_clip_px = 0
+    fact title_span_px = 0
+    // Pont measure/prop → fact : le Luau ne voit que les facts/texts/models.
+    on change title_w.width { title_w_px = title_w.width }
+
+    // Largeur disponible au y du titre. LET et non prop : une prop partait de 0
+    // et grandissait en ressort, donc la fenêtre du titre se rejouait à chaque
+    // changement d'état ou de mode (ouverture visible). Un let suit
+    // panel_w_pct/panel_h_px à chaque trame, sans valeur de départ fausse.
+    let avail_w_title = (tr_x - sdx * reader_title_y / panel_h_px) - (tl_x + sdx * reader_title_y / panel_h_px)
+    let title_win_w = avail_w_title - screen.width * 1.04%
+    let title_gap = screen.width * 1.04%
+    // Longueur du fondu de bord. Assez large pour couvrir la largeur d'un
+    // glyphe PLUS l'erreur d'estimation de sa position (on suppose des lettres
+    // de largeur moyenne) : une lettre à demi visible reste ainsi à l'intérieur
+    // du trapèze. Pas de `clip` : le texte n'est jamais TRANCHÉ, il s'éteint.
+    let title_fade = max(title_win_w * 6%, screen.width * 0.15%)
+    // Trajet complet : phase 0 = titre entièrement à gauche de la fenêtre,
+    // phase 1 = entièrement à droite. Un titre court reste centré (décalage 0).
+    let title_span = title_w.width + title_win_w + title_gap * 2
+    let title_shift = if(title_w.width > title_win_w, (title_phase - 50%) * title_span, 0)
+    on change title_win_w { title_clip_px = title_win_w }
+    on change title_span { title_span_px = title_span }
+
+    // --- Mode Horloge (mode 0) ---
+    text clock.time {
+        at: screen.width * 50%, panel_h_px * 50%
+        anchor: center; size: screen.width * 0.7%
+        weight: 500; color: ink; show: mode == 0
+    }
+
+    // --- Mode Lecteur (mode 1) ---
+    // Le texte est ancré au centre et décalé de `title_shift` (px). Le fondu de
+    // bord se calcule par lettre : centre de la lettre = décalage du texte +
+    // (rang - (letters-1)/2) * largeur moyenne.
+    text media.title {
+        at: screen.width * 50% + title_shift, reader_title_y
+        anchor: center; lines: 1
+        size: reader_title_sz; weight: reader_title_wt; color: ink
+        letter_opacity: clamp((title_win_w * 50% - title_fade - abs(title_shift + (letter + 50% - letters * 50%) * title_w.width / max(letters, 1))) / title_fade, 0, 1)
+        show: mode == 1 and media.length > 0
+        measure: title_w
+    }
+    // Placeholder si aucun lecteur
+    text "Aucune lecture" {
+        at: screen.width * 50%, panel_h_px * 50%
+        anchor: center; size: screen.width * 0.7%
+        weight: 500; color: subdued
+        show: mode == 1 and media.length == 0
+    }
+    // Artiste : UNE instance, sort du bas en expanded
+    text media.artist {
+        at: screen.width * 50%, reader_artist_y
+        anchor: center; lines: 1
+        size: screen.width * 0.58%; weight: 450; color: subdued
+        opacity: reader_bar_show
+        show: mode == 1 and media.length > 0
+    }
+    // Barre de progression — largeur en % de screen.width, remplissage 0..1
+    let p_y = panel_h_px - screen.width * 0.83%
+    let bar_h = screen.width * 0.16%
+    let bar_r = screen.width * 0.10%
+    let bar_w = screen.width * reader_bar_w_pct
+    box {
+        from: screen.width * 50% - bar_w / 2, p_y
+        size: bar_w, bar_h; corner: bar_r; color: ink
+        opacity: 14% * reader_bar_show
+        show: mode == 1 and media.length > 0
+    }
+    box {
+        from: screen.width * 50% - bar_w / 2, p_y
+        size: bar_w * media_progress, bar_h; corner: bar_r; color: accent
+        opacity: reader_bar_show
+        show: mode == 1 and media.length > 0
+    }
+
+    // --- Mode Notifications (mode 2) ---
+    text "Notifications" {
+        at: screen.width * 50%, panel_h_px * 50%
+        anchor: center; size: screen.width * 0.7%
+        weight: 500; color: ink; show: mode == 2
+    }
+
+    // --- Mode Appel (mode 3) ---
+    text "Appel" {
+        at: screen.width * 50%, panel_h_px * 50%
+        anchor: center; size: screen.width * 0.7%
+        weight: 500; color: ink; show: mode == 3
+    }
+
+    // Bouton Paramètres — flanc droit de la capsule (§7.1 : la capsule est
+    // flanquée de boutons qui font office de panneaux).
+    // V2 : il était `opacity: 0%` mais restait cliquable → un clic dans le vide
+    // à droite de l'île changeait `settings_open` sans que rien ne soit visible.
+    // Il est maintenant visible quand l'île est déployée, et son clic est
+    // conditionné au même état : invisible n'est plus cliquable.
+    let btn_sz = screen.width * 1.25%   // 24 px à 1920
+    box settings_btn {
+        label: "Paramètres"
+        from: screen.width * 50% + screen.width * panel_w_pct / 200% + screen.width * 0.31%, screen.width * 0.31%
+        size: btn_sz, btn_sz; corner: btn_sz / 2; color: subdued
+        opacity: 35% * index_opacity
+        cursor: if(expanded, pointer, default)
+    }
+
+    on toggle            { toggle expanded }
+    on press hit while pointer.x >= tl_x + sdx * pointer.y / panel_h_px and pointer.x <= tr_x - sdx * pointer.y / panel_h_px { toggle expanded }
+    // Clic droit : AUCUNE action (consigne utilisateur). Corps vide volontaire :
+    // la seule présence d'une règle `press right` pose `right_click_quits=false`
+    // à la compilation (pleamar compiler.rs:7629 ; doc 11-language-reference.md:1552).
+    // Sans elle, un VRAI clic droit ferme tout le runtime (wayland.rs:1871 :
+    // « emergency exit of a prototype ») — c'était la disparition de l'île.
+    on press right hit { }
+    on press settings_btn while expanded { toggle settings_open }
+    on scroll hit while pointer.x >= tl_x + sdx * pointer.y / panel_h_px and pointer.x <= tr_x - sdx * pointer.y / panel_h_px { emit mode_step(wheel) }
+    on key Escape         { expanded = false }
+    on safe_mode          { expanded = false; settings_open = false; mode = 0 }
 }
