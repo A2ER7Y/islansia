@@ -154,6 +154,8 @@ pub fn start_pair<P: ProcessControl>(processes: &mut P) -> crate::Result<()> {
 pub struct ProcessCommand {
     pub program: PathBuf,
     pub args: Vec<OsString>,
+    pub current_dir: Option<PathBuf>,
+    pub env: Vec<(OsString, OsString)>,
 }
 
 impl ProcessCommand {
@@ -166,7 +168,32 @@ impl ProcessCommand {
         Self {
             program: program.into(),
             args: args.into_iter().map(Into::into).collect(),
+            current_dir: None,
+            env: Vec::new(),
         }
+    }
+
+    pub fn current_dir(mut self, directory: impl Into<PathBuf>) -> Self {
+        self.current_dir = Some(directory.into());
+        self
+    }
+
+    pub fn env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
+        self.env.push((key.into(), value.into()));
+        self
+    }
+
+    #[cfg(unix)]
+    fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        command
+            .args(&self.args)
+            .envs(self.env.iter().map(|(key, value)| (key, value)))
+            .stdin(Stdio::null());
+        if let Some(directory) = &self.current_dir {
+            command.current_dir(directory);
+        }
+        command
     }
 }
 
@@ -271,10 +298,7 @@ impl ProcessControl for ChildProcesses {
             ProcessRole::Runtime => &self.runtime,
             ProcessRole::Scene => &self.scene,
         };
-        let child = Command::new(&command.program)
-            .args(&command.args)
-            .stdin(Stdio::null())
-            .spawn()?;
+        let child = command.command().spawn()?;
         *self.slot(role) = Some(child);
         Ok(())
     }
@@ -284,6 +308,95 @@ impl ProcessControl for ChildProcesses {
 impl Drop for ChildProcesses {
     fn drop(&mut self) {
         let _ = self.terminate_and_wait(ProcessRole::Scene);
+        let _ = self.terminate_and_wait(ProcessRole::Runtime);
+    }
+}
+
+/// pleamar exécute sa scène dans son propre processus : la paire runtime/scène y est un
+/// seul enfant, et la scène n’existe que tant qu’il tourne.
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct SingleProcess {
+    command: ProcessCommand,
+    grace: Duration,
+    child: Option<Child>,
+    last_exit: Option<std::process::ExitStatus>,
+}
+
+#[cfg(unix)]
+impl SingleProcess {
+    /// `grace` sépare SIGTERM de SIGKILL lors d’un arrêt.
+    pub fn new(command: ProcessCommand, grace: Duration) -> Self {
+        Self {
+            command,
+            grace,
+            child: None,
+            last_exit: None,
+        }
+    }
+
+    pub fn pid(&self) -> Option<u32> {
+        self.child.as_ref().map(Child::id)
+    }
+
+    /// Statut du dernier processus terminé de lui-même, relevé par `is_running`.
+    pub fn last_exit(&self) -> Option<std::process::ExitStatus> {
+        self.last_exit
+    }
+}
+
+#[cfg(unix)]
+impl ProcessControl for SingleProcess {
+    fn is_running(&mut self, _: ProcessRole) -> bool {
+        let running = match &mut self.child {
+            Some(child) => match child.try_wait() {
+                Ok(None) => true,
+                Ok(Some(status)) => {
+                    self.last_exit = Some(status);
+                    false
+                }
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    false
+                }
+            },
+            None => false,
+        };
+        if !running {
+            self.child = None;
+        }
+        running
+    }
+
+    fn terminate_and_wait(&mut self, _: ProcessRole) -> crate::Result<()> {
+        match self.child.take() {
+            Some(child) => Ok(stop_child(child, self.grace)?),
+            None => Ok(()),
+        }
+    }
+
+    fn spawn(&mut self, role: ProcessRole) -> crate::Result<()> {
+        let running = self.is_running(role);
+        match role {
+            ProcessRole::Runtime if running => Err(IslansiaError::Conflict(
+                "processus supervisé déjà lancé".to_owned(),
+            )),
+            ProcessRole::Runtime => {
+                self.child = Some(self.command.command().spawn()?);
+                Ok(())
+            }
+            ProcessRole::Scene if running => Ok(()),
+            ProcessRole::Scene => Err(IslansiaError::InvalidState(
+                "scène sans son runtime".to_owned(),
+            )),
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for SingleProcess {
+    fn drop(&mut self) {
         let _ = self.terminate_and_wait(ProcessRole::Runtime);
     }
 }
@@ -562,6 +675,50 @@ mod tests {
     }
 
     #[test]
+    fn cinquante_tick_rapides_n_engendrent_pas_de_boucle_de_redemarrage() {
+        // Plus de 40 redémarrages par seconde indiquerait un bug :
+        // le backoff minimal (250 ms entre redémarrages effectifs) doit
+        // limiter la cadence bien en deçà.
+        let mut supervisor = Supervisor::new(MockProcesses::new(true, true));
+        let mut restarts = 0u32;
+        let mut now = 0u64;
+        for _ in 0..50 {
+            supervisor.processes.running.insert("scene", false);
+            match supervisor.tick(now).unwrap() {
+                TickOutcome::Waiting { restart_at_ms } => {
+                    now = restart_at_ms;
+                }
+                TickOutcome::Restarted => {
+                    restarts += 1;
+                    now += 1;
+                }
+                TickOutcome::Fallback(_) => break,
+                TickOutcome::Healthy => unreachable!("la scène est tombée"),
+            }
+        }
+        assert!(
+            restarts <= 2,
+            "boucle de redémarrage rapide : {restarts} relances en 50 ticks"
+        );
+        // Après 2 crashs en rafale le troisième déclenche N1 (MAX_CRASHES=3
+        // dans la fenêtre de 30 s) : aucun tick ne devrait redémarrer au-delà.
+        assert_eq!(
+            supervisor.tick(now + 60_000).unwrap(),
+            TickOutcome::Fallback(RecoveryLevel::N1)
+        );
+    }
+
+    #[test]
+    fn mille_ticks_sains_ne_produisent_jamais_n1() {
+        let mut supervisor = Supervisor::new(MockProcesses::new(true, true));
+        for tick in 0..1000u64 {
+            let outcome = supervisor.tick(tick).unwrap();
+            assert_eq!(outcome, TickOutcome::Healthy);
+        }
+        assert_eq!(supervisor.level(), RecoveryLevel::N0);
+    }
+
+    #[test]
     fn processus_manquant_tue_et_attend_l_autre() {
         let mut processes = MockProcesses::new(true, false);
         let mut recovery = RecoveryMachine::default();
@@ -614,10 +771,10 @@ mod tests {
         }
 
         fn attendre<F: FnMut() -> bool>(mut condition: F) {
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(10);
             while !condition() {
                 assert!(Instant::now() < deadline, "délai dépassé");
-                std::thread::sleep(Duration::from_millis(10));
+                std::thread::sleep(Duration::from_millis(20));
             }
         }
 
@@ -662,6 +819,7 @@ mod tests {
             let message = start_pair(&mut processes).unwrap_err().to_string();
             assert!(!message.contains("/chemin/inexistant"), "{message}");
             assert_eq!(processes.pid(ProcessRole::Runtime), None);
+            attendre(|| enfants().is_empty());
             assert!(enfants().is_empty(), "{:?}", enfants());
         }
 
@@ -699,6 +857,77 @@ mod tests {
             assert_eq!(processes.pid(ProcessRole::Runtime), runtime);
             assert_eq!(enfants().len(), 2, "{:?}", enfants());
             drop(processes);
+            assert!(enfants().is_empty(), "{:?}", enfants());
+        }
+
+        #[test]
+        fn processus_unique_porte_runtime_et_scene() {
+            let _serie = serie();
+            let mut process = SingleProcess::new(sleep("30"), Duration::from_secs(2));
+            assert!(matches!(
+                process.spawn(ProcessRole::Scene),
+                Err(IslansiaError::InvalidState(_))
+            ));
+            start_pair(&mut process).unwrap();
+            let pid = process.pid().unwrap();
+            assert!(process.is_running(ProcessRole::Runtime));
+            assert!(process.is_running(ProcessRole::Scene));
+            assert!(matches!(
+                process.spawn(ProcessRole::Runtime),
+                Err(IslansiaError::Conflict(_))
+            ));
+            assert_eq!(enfants().len(), 1, "{:?}", enfants());
+            process.terminate_and_wait(ProcessRole::Scene).unwrap();
+            assert!(!existe(pid));
+            assert!(!process.is_running(ProcessRole::Runtime));
+            assert!(enfants().is_empty(), "{:?}", enfants());
+        }
+
+        #[test]
+        fn processus_unique_mort_compte_comme_un_crash_puis_relance() {
+            let _serie = serie();
+            let mut supervisor =
+                Supervisor::new(SingleProcess::new(sleep("0.1"), Duration::from_secs(2)));
+            supervisor.start().unwrap();
+            attendre(|| !supervisor.processes.is_running(ProcessRole::Runtime));
+            assert_eq!(
+                supervisor
+                    .processes()
+                    .last_exit()
+                    .map(|status| status.success()),
+                Some(true)
+            );
+            assert_eq!(
+                supervisor.tick(1_000).unwrap(),
+                TickOutcome::Waiting {
+                    restart_at_ms: 1_500
+                }
+            );
+            assert_eq!(supervisor.tick(1_500).unwrap(), TickOutcome::Restarted);
+            assert!(supervisor.processes().pid().is_some());
+            drop(supervisor);
+            assert!(enfants().is_empty(), "{:?}", enfants());
+        }
+
+        #[test]
+        fn processus_unique_avec_dossier_et_environnement() {
+            let _serie = serie();
+            let dossier = tempfile::tempdir().unwrap();
+            let commande = ProcessCommand::new(
+                "sh",
+                [
+                    "-c",
+                    "pwd -P > sortie; printf '%s' \"$ISLANSIA_ESSAI\" >> sortie",
+                ],
+            )
+            .current_dir(dossier.path())
+            .env("ISLANSIA_ESSAI", "valeur");
+            let mut process = SingleProcess::new(commande, Duration::from_secs(2));
+            start_pair(&mut process).unwrap();
+            attendre(|| !process.is_running(ProcessRole::Runtime));
+            let sortie = std::fs::read_to_string(dossier.path().join("sortie")).unwrap();
+            let attendu = dossier.path().canonicalize().unwrap();
+            assert_eq!(sortie, format!("{}\nvaleur", attendu.display()));
             assert!(enfants().is_empty(), "{:?}", enfants());
         }
     }

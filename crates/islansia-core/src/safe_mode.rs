@@ -99,6 +99,33 @@ impl PreexistingRecord {
     }
 }
 
+/// Emplacements, relatifs au dossier de configuration de l’utilisateur, qui signalent une
+/// configuration de shell existante. La liste est partielle : n’y rien trouver ne prouve pas
+/// le vide, qui reste à confirmer explicitement.
+const SHELL_CONFIGURATIONS: [(&str, &str); 10] = [
+    ("quickshell", "quickshell"),
+    ("waybar", "waybar"),
+    ("ags", "ags"),
+    ("astal", "astal"),
+    ("eww", "eww"),
+    ("ignis", "ignis"),
+    ("hyprpanel", "hyprpanel"),
+    ("pleamar/autostart", "pleamar"),
+    ("pleamar/shells", "pleamar"),
+    ("plasma-org.kde.plasma.desktop-appletsrc", "plasma"),
+];
+
+/// Types de configuration de shell présents, jamais leurs chemins. Un lien cassé compte.
+pub fn detect_preexisting_shells(config_home: &Path) -> Vec<&'static str> {
+    let mut kinds = Vec::new();
+    for (relative, kind) in SHELL_CONFIGURATIONS {
+        if std::fs::symlink_metadata(config_home.join(relative)).is_ok() && !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    kinds
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecoveryAttempt {
     pub route: FallbackRoute,
@@ -333,6 +360,28 @@ mod tests {
             .iter()
             .map(|attempt| (attempt.route, attempt.error.is_none()))
             .collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn detection_des_shells_existants_par_types_sans_chemin() {
+        let configuration = tempfile::tempdir().unwrap();
+        assert!(detect_preexisting_shells(configuration.path()).is_empty());
+        std::fs::create_dir(configuration.path().join("quickshell")).unwrap();
+        std::fs::write(
+            configuration
+                .path()
+                .join("plasma-org.kde.plasma.desktop-appletsrc"),
+            "",
+        )
+        .unwrap();
+        std::fs::create_dir_all(configuration.path().join("pleamar/shells")).unwrap();
+        std::fs::create_dir_all(configuration.path().join("pleamar/autostart")).unwrap();
+        std::os::unix::fs::symlink("/inexistant", configuration.path().join("waybar")).unwrap();
+        assert_eq!(
+            detect_preexisting_shells(configuration.path()),
+            vec!["quickshell", "waybar", "pleamar", "plasma"]
+        );
     }
 
     #[test]

@@ -1,0 +1,15 @@
+[package]
+name = "islansia-cava"
+version = "0.1.0"
+description = "Pont CAVA → Color Engine : lit les 16 bandes de CAVA en raw, normalise 0–100 et écrit un JSON (4 couleurs + 16 bandes) vers --output ou $ISLANSIA_CAVA_OUTPUT"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT"
+
+[[bin]]
+name = "islansia-cava"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

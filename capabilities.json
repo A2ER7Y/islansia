@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "detected_at_unix": 1793317021,
+  "detected_at_unix": 1793560373,
   "compositor": "kde_plasma",
   "session_type": "wayland",
   "bedrock": false,
@@ -8,28 +8,31 @@
     "compositor": "kde_plasma",
     "support": "specified",
     "entries": {
-      "workspaces": "unknown",
+      "workspaces": "available",
       "borders": "unknown",
       "blur_rules": "unknown",
       "drag_to_workspace": "unknown",
       "config_suspend_restore": "unknown",
-      "layer_shell": "unknown",
+      "layer_shell": "available",
       "session_lock": "unknown",
       "thumbnails": "unknown",
-      "data_control": "unknown",
+      "data_control": "available",
       "ext_workspace": "unknown",
-      "output_management": "unknown",
-      "native_settings": "unknown"
+      "output_management": "available",
+      "native_settings": "available"
     },
     "complete": false
   },
   "evidence": {
+    "compositor_version": "kwin 6.7.5",
     "desktop_match": "kde_plasma",
     "hyprland_instance": "absent",
-    "wayland_display": "present"
+    "wayland_display": "present",
+    "wayland_outputs": "DP-3, DP-3",
+    "wayland_protocols": "ext_background_effect_manager_v1:v1, ext_data_control_manager_v1:v1, ext_idle_notifier_v1:v2, frog_color_management_factory_v1:v1, kde_external_brightness_v1:v3, kde_output_device_registry_v2:v23, kde_output_management_v2:v21, kde_output_order_v1:v1, kde_screen_edge_manager_v1:v1, org_kde_kwin_appmenu_manager:v2, org_kde_kwin_dpms_manager:v1, org_kde_kwin_idle:v1, org_kde_kwin_keystate:v5, org_kde_kwin_server_decoration_manager:v1, org_kde_kwin_server_decoration_palette_manager:v1, org_kde_kwin_shadow_manager:v2, org_kde_kwin_slide_manager:v1, org_kde_plasma_shell:v8, org_kde_plasma_virtual_desktop_management:v4, wl_compositor:v6, wl_data_device_manager:v3, wl_fixes:v1, wl_output:v4, wl_seat:v10, wl_shm:v2, wl_subcompositor:v1, wp_alpha_modifier_v1:v1, wp_color_manager_v1:v2, wp_color_representation_manager_v1:v1, wp_content_type_manager_v1:v1, wp_cursor_shape_manager_v1:v2, wp_drm_lease_device_v1:v1, wp_fifo_manager_v1:v1, wp_fractional_scale_manager_v1:v1, wp_linux_drm_syncobj_manager_v1:v1, wp_pointer_warp_v1:v1, wp_presentation:v2, wp_security_context_manager_v1:v1, wp_single_pixel_buffer_manager_v1:v1, wp_tearing_control_manager_v1:v1, wp_viewporter:v1, xdg_activation_v1:v1, xdg_session_manager_v1:v1, xdg_system_bell_v1:v1, xdg_toplevel_drag_manager_v1:v1, xdg_toplevel_icon_manager_v1:v1, xdg_toplevel_tag_manager_v1:v1, xdg_wm_base:v6, xdg_wm_dialog_v1:v1, zwlr_layer_shell_v1:v5, zwp_idle_inhibit_manager_v1:v1, zwp_input_method_v1:v1, zwp_input_panel_v1:v1, zwp_keyboard_shortcuts_inhibit_manager_v1:v1, zwp_linux_dmabuf_v1:v5, zwp_pointer_constraints_v1:v1, zwp_pointer_gestures_v1:v3, zwp_primary_selection_device_manager_v1:v1, zwp_relative_pointer_manager_v1:v1, zwp_tablet_manager_v2:v2, zwp_text_input_manager_v2:v1, zwp_text_input_manager_v3:v2, zxdg_decoration_manager_v1:v2, zxdg_exporter_v2:v1, zxdg_importer_v2:v1, zxdg_output_manager_v1:v3"
   },
   "limitations": [
-    "Les protocoles Wayland, versions, GPU, sorties, IPC et pages natives restent à sonder.",
+    "Les versions, GPU, sorties, IPC et pages natives restent partiellement à sonder.",
     "Unknown ne signifie ni disponible ni absent.",
     "Ce rapport ne certifie aucune cible de release."
   ]

@@ -3,7 +3,7 @@ members = [
     "crates/islansia-core",
     "crates/islansia-cli",
 ]
-exclude = ["crates/islansia-settings"]
+exclude = ["crates/islansia-settings", "crates/islansia-cava"]
 resolver = "2"
 
 [workspace.package]
