@@ -6,36 +6,36 @@
       "feature": "compositor_adapter_contract",
       "compositor": "hyprland",
       "engine": "rust",
-      "support": "specified_unvalidated",
+      "support": "specified_mocked",
       "native_validation": "not_run",
-      "automated_evidence": "mock_contract_only",
+      "automated_evidence": "mock_contract_and_factory_tests",
       "release_claim": false
     },
     {
       "feature": "compositor_adapter_contract",
       "compositor": "kde_plasma",
       "engine": "rust",
-      "support": "specified_unvalidated",
+      "support": "specified_mocked",
       "native_validation": "not_run",
-      "automated_evidence": "mock_contract_only",
+      "automated_evidence": "mock_contract_and_factory_tests",
       "release_claim": false
     },
     {
       "feature": "compositor_adapter_contract",
       "compositor": "denial",
       "engine": "rust",
-      "support": "experimental_degraded_unvalidated",
+      "support": "specified_mocked",
       "native_validation": "not_run",
-      "automated_evidence": "mock_contract_only",
+      "automated_evidence": "mock_contract_and_factory_tests",
       "release_claim": false
     },
     {
       "feature": "compositor_adapter_contract",
       "compositor": "pleamar_wm",
       "engine": "rust",
-      "support": "experimental_unvalidated",
+      "support": "specified_mocked",
       "native_validation": "not_run",
-      "automated_evidence": "mock_contract_only",
+      "automated_evidence": "mock_contract_and_factory_tests",
       "release_claim": false
     },
     {

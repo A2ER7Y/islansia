@@ -1267,7 +1267,16 @@
           "url": "https://wiki.hypr.land/Nvidia/"
         }
       ],
-      "implementation_evidence": "not_revalidated_by_this_repository"
+      "implementation_evidence": {
+        "status": "logique_testee_hors_session",
+        "limits": "Tests mockés uniquement ; protocoles réels non sondés.",
+        "verified_on": "2026-11-01",
+        "tests": [
+          "crates/islansia-core/src/adapter.rs::contrat_identique_pour_les_quatre_cibles",
+          "crates/islansia-core/src/adapter_factory.rs::denial_retourne_denial_adapter",
+          "crates/islansia-core/src/adapter_factory.rs::pleamar_wm_retourne_pleamar_wm_adapter"
+        ]
+      }
     },
     {
       "id": 8,
@@ -1947,7 +1956,15 @@
           "url": "https://github.com/denialwm/denial/blob/main/docs/SCREEN_CAPTURE.md"
         }
       ],
-      "implementation_evidence": "not_revalidated_by_this_repository"
+      "implementation_evidence": {
+        "status": "logique_testee_hors_session",
+        "limits": "Denial sans layer_shell au commit épinglé ; aucun test natif.",
+        "verified_on": "2026-11-01",
+        "tests": [
+          "crates/islansia-core/src/denial_adapter.rs::layershell_est_indisponible",
+          "crates/islansia-core/src/denial_adapter.rs::focus_workspace_refuse"
+        ]
+      }
     },
     {
       "id": 133,
@@ -2499,7 +2516,15 @@
       "mitigation": "Quatre cibles principales seulement, matrice de capacités et niveau de support explicite ; adaptateurs communautaires non certifiés séparés.",
       "documentary_status": "Prévention de périmètre",
       "sources": [],
-      "implementation_evidence": "not_revalidated_by_this_repository"
+      "implementation_evidence": {
+        "status": "logique_testee_hors_session",
+        "limits": "Unknown reste Unknown ; tests hors session.",
+        "verified_on": "2026-11-01",
+        "tests": [
+          "crates/islansia-core/src/pleamar_wm_adapter.rs::workspaces_reste_unknown",
+          "crates/islansia-core/src/pleamar_wm_adapter.rs::toute_mutation_refusee"
+        ]
+      }
     },
     {
       "id": 174,
