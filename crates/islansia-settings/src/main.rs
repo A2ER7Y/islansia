@@ -1,24 +1,36 @@
 #![forbid(unsafe_code)]
 
-use iced::widget::{button, checkbox, column, container, row, scrollable, text, Column};
+use iced::widget::{
+    button, checkbox, column, container, horizontal_rule, pick_list, row, scrollable, text,
+    text_input, Column,
+};
 use iced::{
     executor, subscription, window, Application, Command, Element, Event, Length, Settings,
     Subscription, Theme,
 };
-use islansia_core::capability::{CompositorKind, ALL_CAPABILITIES};
+use islansia_core::adapter::{CompositorSnapshot, Workspace};
+use islansia_core::adapter_factory;
+use islansia_core::capability::{Capability, CompositorKind, ALL_CAPABILITIES};
 use islansia_core::config::IslansiaConfig;
 use islansia_core::detection::DetectionReport;
+use islansia_core::geometry::{
+    compute_placement, Alignment as IslandAlignment, AttachMode, Edge, OutputInfo, OutputPolicy,
+    SafeArea,
+};
 use std::ffi::OsString;
+use std::future;
 use std::path::PathBuf;
 use std::process::Command as ProcessCommand;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const USAGE: &str =
-    "usage : islansia-settings [--config FICHIER] [--page general|privacy|compositor|advanced]";
+    "usage : islansia-settings [--config FICHIER] [--page general|privacy|compositor|advanced|theme]";
 const CARTE_DU_COMPOSITEUR: &str = "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE";
 
 /// Une fermeture sans cette demande vient d’un affichage perdu, pas de l’utilisateur.
 static FERMETURE_DEMANDEE: AtomicBool = AtomicBool::new(false);
+/// Passée à `true` au premier appel de `update` : l’affichage a bien démarré.
+static FENETRE_INITIALISEE: AtomicBool = AtomicBool::new(false);
 /// La variable posée ici n’est pas transmise aux programmes que l’application lance.
 static CARTE_IMPOSEE_ICI: AtomicBool = AtomicBool::new(false);
 
@@ -48,6 +60,12 @@ fn main() -> iced::Result {
              échoué ou le compositeur s’est arrêté. Cause fréquente : une carte graphique autre \
              que celle qui affiche l’écran."
         );
+        // Sortir avec un code d’erreur explicite quand la fenêtre n’a jamais
+        // été affichée (aucun `update` reçu) : le wgpu/winit backend a échoué
+        // en amont, iced retourne Ok(()) alors qu’il n’y a pas eu de fenêtre.
+        if FENETRE_INITIALISEE.load(Ordering::SeqCst) {
+            eprintln!("islansia-settings: note — la fenêtre était apparue au moins une fois.");
+        }
         std::process::exit(1);
     }
     resultat
@@ -90,6 +108,7 @@ impl Flags {
                     Some("privacy") => Page::Privacy,
                     Some("compositor") => Page::Compositor,
                     Some("advanced") => Page::Advanced,
+                    Some("theme") => Page::Theme,
                     _ => return Err("page absente ou inconnue".to_owned()),
                 };
                 if flags.page.replace(page).is_some() {
@@ -111,6 +130,7 @@ enum Page {
     Privacy,
     Compositor,
     Advanced,
+    Theme,
 }
 
 #[derive(Debug, Clone)]
@@ -131,17 +151,137 @@ enum Message {
     LyricsEnabled(bool),
     ResetGeometry,
     Save,
-    OpenKdeSettings,
+    OpenNativeAuthority,
     CloseRequested,
+    ProbeNative,
+    NativeProbed(NativeState),
+    FocusWorkspace(String),
+    // Géométrie et placement
+    AttachSelected(AttachMode),
+    EdgeSelected(Edge),
+    AlignmentSelected(IslandAlignment),
+    OutputPolicySelected(OutputPolicyChoice),
+    MarginEdgeChanged(String),
+    MarginLateralChanged(String),
+    OffsetXChanged(String),
+    OffsetYChanged(String),
+    CompactWidthChanged(String),
+    MinWidthChanged(String),
+    MaxWidthChanged(String),
+    CompactHeightChanged(String),
+    ExpandedHeightChanged(String),
+    RadiusChanged(String),
+    BorderChanged(String),
+    PaddingChanged(String),
+    ExclusiveZoneChanged(String),
+    // Opacité
+    OpacityRestingChanged(String),
+    OpacityActiveChanged(String),
+    // Animation
+    AnimationEnabled(bool),
+    DurationScaleChanged(String),
+    StaggerMsChanged(String),
+    // Thème
+    ThemeActiveChanged(String),
+    HighContrast(bool),
+    MinimumLuminanceChanged(String),
+    MinimumContrastChanged(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OutputPolicyChoice {
+    Primary,
+    All,
+}
+
+impl OutputPolicyChoice {
+    fn to_policy(self) -> OutputPolicy {
+        match self {
+            OutputPolicyChoice::Primary => OutputPolicy::Primary,
+            OutputPolicyChoice::All => OutputPolicy::All,
+        }
+    }
+
+    fn from_policy(policy: &OutputPolicy) -> Option<Self> {
+        match policy {
+            OutputPolicy::Primary => Some(OutputPolicyChoice::Primary),
+            OutputPolicy::All => Some(OutputPolicyChoice::All),
+            _ => None,
+        }
+    }
+}
+
+/// Wrapper pour afficher une valeur de domaine avec une étiquette dans un [`PickList`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Labeled<T> {
+    value: T,
+    label: &'static str,
+}
+
+impl<T> Labeled<T> {
+    fn new(value: T, label: &'static str) -> Self {
+        Self { value, label }
+    }
+}
+
+impl<T> std::fmt::Display for Labeled<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.label)
+    }
+}
+
+fn attach_options() -> Vec<Labeled<AttachMode>> {
+    vec![
+        Labeled::new(AttachMode::Attached, "Ancré"),
+        Labeled::new(AttachMode::Detached, "Détaché"),
+        Labeled::new(AttachMode::Auto, "Auto"),
+    ]
+}
+
+fn edge_options() -> Vec<Labeled<Edge>> {
+    vec![
+        Labeled::new(Edge::Top, "Haut"),
+        Labeled::new(Edge::Bottom, "Bas"),
+        Labeled::new(Edge::Left, "Gauche"),
+        Labeled::new(Edge::Right, "Droite"),
+    ]
+}
+
+fn alignment_options() -> Vec<Labeled<IslandAlignment>> {
+    vec![
+        Labeled::new(IslandAlignment::Start, "Début"),
+        Labeled::new(IslandAlignment::Center, "Centre"),
+        Labeled::new(IslandAlignment::End, "Fin"),
+    ]
+}
+
+fn output_options() -> Vec<Labeled<OutputPolicyChoice>> {
+    vec![
+        Labeled::new(OutputPolicyChoice::Primary, "Principale"),
+        Labeled::new(OutputPolicyChoice::All, "Toutes"),
+    ]
+}
+
+fn find_labeled<T: Clone + PartialEq>(options: &[Labeled<T>], value: &T) -> Option<Labeled<T>> {
+    options.iter().find(|item| &item.value == value).cloned()
 }
 
 struct SettingsApp {
     config: IslansiaConfig,
     config_path: PathBuf,
     detection: DetectionReport,
+    native: NativeState,
     page: Page,
     editable: bool,
     status: String,
+}
+
+#[derive(Debug, Clone, Default)]
+struct NativeState {
+    loading: bool,
+    snapshot: Option<CompositorSnapshot>,
+    workspaces: Vec<Workspace>,
+    error: Option<String>,
 }
 
 impl Application for SettingsApp {
@@ -177,6 +317,7 @@ impl Application for SettingsApp {
                 config,
                 config_path,
                 detection: DetectionReport::detect(),
+                native: NativeState::default(),
                 page: page.unwrap_or(Page::General),
                 editable,
                 status,
@@ -194,6 +335,7 @@ impl Application for SettingsApp {
     }
 
     fn update(&mut self, message: Self::Message) -> Command<Self::Message> {
+        FENETRE_INITIALISEE.store(true, Ordering::SeqCst);
         match message {
             Message::Navigate(page) => self.page = page,
             Message::IslandEnabled(value) => self.config.island.enabled = value,
@@ -219,6 +361,8 @@ impl Application for SettingsApp {
                     self.status =
                         "Enregistrement refusé : la configuration existante est invalide."
                             .to_owned();
+                } else if let Err(error) = self.config.validate() {
+                    self.status = format!("Configuration invalide : {error}");
                 } else {
                     match self.config.save_atomic(&self.config_path) {
                         Ok(()) => self.status = "Configuration enregistrée.".to_owned(),
@@ -226,23 +370,119 @@ impl Application for SettingsApp {
                     }
                 }
             }
-            Message::OpenKdeSettings => {
-                if self.detection.compositor == CompositorKind::KdePlasma {
-                    let mut system_settings = ProcessCommand::new("systemsettings");
-                    if CARTE_IMPOSEE_ICI.load(Ordering::SeqCst) {
-                        system_settings.env_remove(CARTE_DU_COMPOSITEUR);
-                    }
-                    self.status = match system_settings.spawn() {
-                        Ok(_) => {
-                            "Paramètres natifs KDE demandés, sans écriture par Islansia.".to_owned()
-                        }
-                        Err(_) => "Application System Settings introuvable.".to_owned(),
-                    };
+            Message::OpenNativeAuthority => {
+                let Some(authority) = native_authority(self.detection.compositor) else {
+                    self.status =
+                        "Aucune autorité de réglages native pour ce compositeur.".to_owned();
+                    return Command::none();
+                };
+                let mut command = ProcessCommand::new(authority.program);
+                command.args(authority.args);
+                if CARTE_IMPOSEE_ICI.load(Ordering::SeqCst) {
+                    command.env_remove(CARTE_DU_COMPOSITEUR);
                 }
+                self.status = match command.spawn() {
+                    Ok(_) => format!(
+                        "Paramètres natifs ({}) demandés, sans écriture par Islansia.",
+                        authority.program
+                    ),
+                    Err(_) => format!("Application {} introuvable.", authority.program),
+                };
             }
             Message::CloseRequested => {
                 FERMETURE_DEMANDEE.store(true, Ordering::SeqCst);
                 return window::close();
+            }
+            Message::ProbeNative => {
+                self.native.loading = true;
+                self.native.error = None;
+                let report = self.detection.clone();
+                return Command::perform(
+                    future::ready(probe_native(report)),
+                    Message::NativeProbed,
+                );
+            }
+            Message::NativeProbed(state) => {
+                self.native = state;
+            }
+            Message::FocusWorkspace(id) => {
+                let mut adapter = adapter_factory::from_detection(&self.detection);
+                match adapter.focus_workspace(&id) {
+                    Ok(()) => self.status = format!("Workspace {id} activé."),
+                    Err(error) => self.status = format!("Impossible d’activer {id} : {error}"),
+                }
+            }
+            // Géométrie et placement
+            Message::AttachSelected(value) => self.config.island.attach = value,
+            Message::EdgeSelected(value) => self.config.island.edge = value,
+            Message::AlignmentSelected(value) => self.config.island.alignment = value,
+            Message::OutputPolicySelected(value) => self.config.island.outputs = value.to_policy(),
+            Message::MarginEdgeChanged(value) => {
+                parse_into(&value, &mut self.config.island.geometry.margin_edge_pct)
+            }
+            Message::MarginLateralChanged(value) => {
+                parse_into(&value, &mut self.config.island.geometry.margin_lateral_pct)
+            }
+            Message::OffsetXChanged(value) => {
+                parse_into(&value, &mut self.config.island.geometry.offset_x_pct)
+            }
+            Message::OffsetYChanged(value) => {
+                parse_into(&value, &mut self.config.island.geometry.offset_y_pct)
+            }
+            Message::CompactWidthChanged(value) => {
+                parse_into(&value, &mut self.config.island.geometry.compact_width_pct)
+            }
+            Message::MinWidthChanged(value) => {
+                parse_into(&value, &mut self.config.island.geometry.min_width_pct)
+            }
+            Message::MaxWidthChanged(value) => {
+                parse_into(&value, &mut self.config.island.geometry.max_width_pct)
+            }
+            Message::CompactHeightChanged(value) => {
+                parse_into(&value, &mut self.config.island.geometry.compact_height_pct)
+            }
+            Message::ExpandedHeightChanged(value) => {
+                parse_into(&value, &mut self.config.island.geometry.expanded_height_pct)
+            }
+            Message::RadiusChanged(value) => {
+                parse_into(&value, &mut self.config.island.geometry.radius_px)
+            }
+            Message::BorderChanged(value) => {
+                parse_into(&value, &mut self.config.island.geometry.border_px)
+            }
+            Message::PaddingChanged(value) => {
+                parse_into(&value, &mut self.config.island.geometry.padding_px)
+            }
+            Message::ExclusiveZoneChanged(value) => {
+                if let Ok(parsed) = value.parse::<u32>() {
+                    self.config.island.geometry.exclusive_zone = parsed;
+                }
+            }
+            // Opacité
+            Message::OpacityRestingChanged(value) => {
+                parse_into(&value, &mut self.config.island.opacity.resting)
+            }
+            Message::OpacityActiveChanged(value) => {
+                parse_into(&value, &mut self.config.island.opacity.active)
+            }
+            // Animation
+            Message::AnimationEnabled(value) => self.config.island.animation.enabled = value,
+            Message::DurationScaleChanged(value) => {
+                parse_into(&value, &mut self.config.island.animation.duration_scale)
+            }
+            Message::StaggerMsChanged(value) => {
+                if let Ok(parsed) = value.parse::<u32>() {
+                    self.config.island.animation.stagger_ms = parsed;
+                }
+            }
+            // Thème
+            Message::ThemeActiveChanged(value) => self.config.theme.active = value,
+            Message::HighContrast(value) => self.config.theme.high_contrast = value,
+            Message::MinimumLuminanceChanged(value) => {
+                parse_into(&value, &mut self.config.theme.minimum_luminance)
+            }
+            Message::MinimumContrastChanged(value) => {
+                parse_into(&value, &mut self.config.theme.minimum_contrast)
             }
         }
         Command::none()
@@ -261,6 +501,7 @@ impl Application for SettingsApp {
             nav_button("Confidentialité", Page::Privacy, self.page),
             nav_button("Compositeur", Page::Compositor, self.page),
             nav_button("Avancé", Page::Advanced, self.page),
+            nav_button("Thème", Page::Theme, self.page),
         ]
         .spacing(8);
         let content = match self.page {
@@ -268,16 +509,24 @@ impl Application for SettingsApp {
             Page::Privacy => self.privacy_view(),
             Page::Compositor => self.compositor_view(),
             Page::Advanced => self.advanced_view(),
+            Page::Theme => self.theme_view(),
         };
-        let save = if self.editable {
+        let validation = self.config.validate();
+        let save_enabled = self.editable && validation.is_ok();
+        let save = if save_enabled {
             button(text("Enregistrer")).on_press(Message::Save)
         } else {
             button(text("Enregistrement bloqué"))
+        };
+        let error_text = match validation {
+            Ok(()) => text(""),
+            Err(error) => text(format!("Erreur : {error}")),
         };
         let layout = column![
             text("Islansia").size(32),
             navigation,
             scrollable(content).height(Length::Fill),
+            error_text,
             text(&self.status),
             save,
         ]
@@ -388,24 +637,295 @@ impl SettingsApp {
                 self.detection.capabilities.state(capability)
             )));
         }
-        if self.detection.compositor == CompositorKind::KdePlasma {
-            capabilities = capabilities.push(
-                button(text("Ouvrir System Settings (autorité native KDE)"))
-                    .on_press(Message::OpenKdeSettings),
-            );
+
+        let probe_label = if self.native.loading {
+            "Sonde en cours..."
+        } else {
+            "Sonder l’état natif"
+        };
+        capabilities = capabilities.push(button(text(probe_label)).on_press(Message::ProbeNative));
+
+        if let Some(error) = &self.native.error {
+            capabilities = capabilities.push(text(format!("Erreur de sonde : {error}")));
+        }
+
+        if !self.native.workspaces.is_empty() {
+            capabilities = capabilities.push(text("Workspaces détectés :").size(20));
+            let can_focus = self.detection.capabilities.state(Capability::Workspaces)
+                == islansia_core::capability::CapabilityState::Available;
+            for workspace in &self.native.workspaces {
+                let label = format!(
+                    "{} {}{}",
+                    if workspace.active { "▶" } else { "○" },
+                    workspace.name,
+                    workspace
+                        .output
+                        .as_ref()
+                        .map(|output| format!(" ({output})"))
+                        .unwrap_or_default()
+                );
+                let button = button(text(label));
+                capabilities = capabilities.push(if can_focus {
+                    button.on_press(Message::FocusWorkspace(workspace.id.clone()))
+                } else {
+                    button
+                });
+            }
+        }
+
+        if let Some(snapshot) = &self.native.snapshot {
+            if let Some(version) = &snapshot.version {
+                capabilities = capabilities.push(text(format!("Version rapportée : {version}")));
+            }
+            if !snapshot.native_surfaces.is_empty() {
+                capabilities = capabilities.push(text("Surfaces natives :").size(20));
+                for surface in &snapshot.native_surfaces {
+                    capabilities = capabilities.push(text(format!(
+                        "{} — visible : {}",
+                        surface.id, surface.visible
+                    )));
+                }
+            }
+        }
+
+        if let Some(authority) = native_authority(self.detection.compositor) {
+            capabilities = capabilities
+                .push(button(text(authority.label)).on_press(Message::OpenNativeAuthority));
         }
         capabilities
     }
 
     fn advanced_view(&self) -> Column<'_, Message> {
+        let geometry = &self.config.island.geometry;
         column![
             text("Avancé et secours").size(24),
             text("Les plugins et mods installés restent régis par leurs manifestes et leur activation explicite."),
             text("Aucune mise à jour automatique, restauration système ou écriture de configuration native n’est déclenchée ici."),
+            horizontal_rule(1),
+            text("Placement").size(20),
+            row![text("Mode d’ancrage"), pick_list(
+                attach_options(),
+                find_labeled(&attach_options(), &self.config.island.attach),
+                |choice| Message::AttachSelected(choice.value),
+            )]
+            .spacing(12),
+            row![text("Bord"), pick_list(
+                edge_options(),
+                find_labeled(&edge_options(), &self.config.island.edge),
+                |choice| Message::EdgeSelected(choice.value),
+            )]
+            .spacing(12),
+            row![text("Alignement"), pick_list(
+                alignment_options(),
+                find_labeled(&alignment_options(), &self.config.island.alignment),
+                |choice| Message::AlignmentSelected(choice.value),
+            )]
+            .spacing(12),
+            row![text("Sorties"), pick_list(
+                output_options(),
+                OutputPolicyChoice::from_policy(&self.config.island.outputs)
+                    .and_then(|choice| find_labeled(&output_options(), &choice)),
+                |choice| Message::OutputPolicySelected(choice.value),
+            )]
+            .spacing(12),
+            horizontal_rule(1),
+            text("Géométrie").size(20),
+            numeric_row("Marge bord", geometry.margin_edge_pct, Message::MarginEdgeChanged),
+            numeric_row("Marge latérale", geometry.margin_lateral_pct, Message::MarginLateralChanged),
+            numeric_row("Décalage X", geometry.offset_x_pct, Message::OffsetXChanged),
+            numeric_row("Décalage Y", geometry.offset_y_pct, Message::OffsetYChanged),
+            numeric_row("Largeur compacte", geometry.compact_width_pct, Message::CompactWidthChanged),
+            numeric_row("Largeur min", geometry.min_width_pct, Message::MinWidthChanged),
+            numeric_row("Largeur max", geometry.max_width_pct, Message::MaxWidthChanged),
+            numeric_row("Hauteur compacte", geometry.compact_height_pct, Message::CompactHeightChanged),
+            numeric_row("Hauteur étendue", geometry.expanded_height_pct, Message::ExpandedHeightChanged),
+            numeric_row("Rayon", geometry.radius_px, Message::RadiusChanged),
+            numeric_row("Bordure", geometry.border_px, Message::BorderChanged),
+            numeric_row("Espacement", geometry.padding_px, Message::PaddingChanged),
+            numeric_row_u32("Zone exclusive", geometry.exclusive_zone, Message::ExclusiveZoneChanged),
+            horizontal_rule(1),
+            text("Opacité").size(20),
+            numeric_row("Repos", self.config.island.opacity.resting, Message::OpacityRestingChanged),
+            numeric_row("Actif", self.config.island.opacity.active, Message::OpacityActiveChanged),
+            horizontal_rule(1),
+            text("Animation").size(20),
+            checkbox(
+                "Activer les animations",
+                self.config.island.animation.enabled,
+                Message::AnimationEnabled,
+            ),
+            numeric_row("Échelle de durée", self.config.island.animation.duration_scale, Message::DurationScaleChanged),
+            numeric_row_u32("Stagger (ms)", self.config.island.animation.stagger_ms, Message::StaggerMsChanged),
+            horizontal_rule(1),
+            text("Aperçu").size(20),
+            text(preview_text(&self.config)),
+            horizontal_rule(1),
             button(text("Réinitialiser uniquement la géométrie"))
                 .on_press(Message::ResetGeometry),
         ]
         .spacing(12)
+    }
+
+    fn theme_view(&self) -> Column<'_, Message> {
+        column![
+            text("Thème").size(24),
+            text("Choix du thème actif, contrastes et accessibilité."),
+            row![
+                text("Thème actif"),
+                text_input(
+                    "nom du thème",
+                    &self.config.theme.active,
+                    Message::ThemeActiveChanged
+                )
+                .width(Length::Fill),
+            ]
+            .spacing(12),
+            checkbox(
+                "Haut contraste",
+                self.config.theme.high_contrast,
+                Message::HighContrast,
+            ),
+            numeric_row(
+                "Luminance minimale",
+                self.config.theme.minimum_luminance,
+                Message::MinimumLuminanceChanged
+            ),
+            numeric_row(
+                "Contraste minimal",
+                self.config.theme.minimum_contrast,
+                Message::MinimumContrastChanged
+            ),
+        ]
+        .spacing(12)
+    }
+}
+
+fn numeric_row(
+    label: &str,
+    value: f64,
+    on_change: impl Fn(String) -> Message + 'static,
+) -> iced::widget::Row<'static, Message> {
+    row![
+        text(label).width(Length::Units(160)),
+        text_input("0.0", &format_numeric(value), on_change).width(Length::Fill),
+    ]
+    .spacing(12)
+}
+
+fn numeric_row_u32(
+    label: &str,
+    value: u32,
+    on_change: impl Fn(String) -> Message + 'static,
+) -> iced::widget::Row<'static, Message> {
+    row![
+        text(label).width(Length::Units(160)),
+        text_input("0", &value.to_string(), on_change).width(Length::Fill),
+    ]
+    .spacing(12)
+}
+
+fn format_numeric(value: f64) -> String {
+    if value == value.trunc() {
+        format!("{:.1}", value)
+    } else {
+        format!("{}", value)
+    }
+}
+
+fn parse_into(value: &str, target: &mut f64) {
+    if let Ok(parsed) = value.parse::<f64>() {
+        *target = parsed;
+    }
+}
+
+/// Autorité de réglages native par compositeur (§15.10 : un lien vers
+/// l’application native, jamais une réécriture par Islansia). `None` = aucune
+/// application graphique native connue : la page n’affiche alors aucun bouton,
+/// jamais un réglage fantôme.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NativeAuthority {
+    program: &'static str,
+    args: &'static [&'static str],
+    label: &'static str,
+}
+
+fn native_authority(kind: CompositorKind) -> Option<NativeAuthority> {
+    match kind {
+        CompositorKind::KdePlasma => Some(NativeAuthority {
+            program: "systemsettings",
+            args: &[],
+            label: "Ouvrir System Settings (autorité native KDE)",
+        }),
+        CompositorKind::Denial => Some(NativeAuthority {
+            program: "denial-settings",
+            args: &[],
+            label: "Ouvrir denial-settings (autorité native denial)",
+        }),
+        CompositorKind::PleamarWm => Some(NativeAuthority {
+            program: "pleamar-wm",
+            args: &["control"],
+            label: "Ouvrir pleamar-wm control (autorité native pleamar-wm)",
+        }),
+        CompositorKind::Hyprland | CompositorKind::Unknown => None,
+    }
+}
+
+/// Assemble l’état natif à partir des résultats de la sonde. Une seule lecture
+/// par source : relire `snapshot` après `workspaces` pouvait rapporter un
+/// instantané **et** une erreur contradictoires.
+fn state_from_results(
+    snapshot: Result<CompositorSnapshot, islansia_core::IslansiaError>,
+    workspaces: Result<Vec<Workspace>, islansia_core::IslansiaError>,
+) -> NativeState {
+    let (snapshot, error) = match snapshot {
+        Ok(value) => (Some(value), None),
+        Err(error) => (None, Some(error.to_string())),
+    };
+    NativeState {
+        loading: false,
+        snapshot,
+        workspaces: workspaces.unwrap_or_default(),
+        error,
+    }
+}
+
+fn probe_native(report: DetectionReport) -> NativeState {
+    let adapter = adapter_factory::from_detection(&report);
+    state_from_results(adapter.snapshot(), adapter.workspaces())
+}
+
+fn preview_text(config: &IslansiaConfig) -> String {
+    let output = OutputInfo {
+        name: "Aperçu".to_owned(),
+        width: 1920,
+        height: 1080,
+        scale: 1.0,
+        x: 0,
+        y: 0,
+        primary: true,
+        safe_area: SafeArea::default(),
+    };
+    match compute_placement(
+        &output,
+        &config.island.geometry,
+        config.island.attach,
+        config.island.edge,
+        config.island.alignment,
+        false,
+    ) {
+        Ok(placement) => format!(
+            "{} : position logique ({:.1}, {:.1}) taille {:.1}×{:.1} ; \
+             pixels {}×{} ; hauteur étendue {:.1}",
+            placement.output,
+            placement.logical.x,
+            placement.logical.y,
+            placement.logical.width,
+            placement.logical.height,
+            placement.pixels.width,
+            placement.pixels.height,
+            placement.expanded_height,
+        ),
+        Err(error) => format!("Aperçu impossible : {error}"),
     }
 }
 
@@ -428,7 +948,9 @@ fn default_config_path() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{choisir_la_carte_du_compositeur, Flags, Page, CARTE_DU_COMPOSITEUR};
+    use super::{choisir_la_carte_du_compositeur, preview_text, Flags, Page, CARTE_DU_COMPOSITEUR};
+    use islansia_core::config::IslansiaConfig;
+    use islansia_core::geometry::{AttachMode, Edge};
     use std::ffi::OsString;
     use std::path::PathBuf;
 
@@ -458,6 +980,7 @@ mod tests {
             ("privacy", Page::Privacy),
             ("compositor", Page::Compositor),
             ("advanced", Page::Advanced),
+            ("theme", Page::Theme),
         ] {
             assert_eq!(
                 analyser(&["--config", "/tmp/essai.json", "--page", nom]),
@@ -478,6 +1001,7 @@ mod tests {
 
     #[test]
     fn page_absente_ou_inconnue_refusee() {
+        assert!(analyser(&["----page"]).is_err());
         assert!(analyser(&["--page"]).is_err());
         assert!(analyser(&["--page", "inconnue"]).is_err());
         assert!(analyser(&["--page", "General"]).is_err());
@@ -502,5 +1026,117 @@ mod tests {
     #[test]
     fn aide_demandee() {
         assert!(analyser(&["--help"]).unwrap().help);
+    }
+
+    #[test]
+    fn validation_refuse_min_width_superieur_compact_width() {
+        let mut config = IslansiaConfig::default();
+        config.island.geometry.min_width_pct = 0.5;
+        config.island.geometry.compact_width_pct = 0.22;
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn validation_accepte_valeurs_par_defaut() {
+        assert!(IslansiaConfig::default().validate().is_ok());
+    }
+
+    #[test]
+    fn apercu_par_defaut_est_coherent() {
+        let config = IslansiaConfig::default();
+        let texte = preview_text(&config);
+        assert!(texte.contains("Aperçu"));
+        assert!(texte.contains("position logique"));
+    }
+
+    #[test]
+    fn apercu_refuse_geometrie_invalide() {
+        let mut config = IslansiaConfig::default();
+        config.island.geometry.min_width_pct = 1.0;
+        config.island.geometry.compact_width_pct = 0.1;
+        let texte = preview_text(&config);
+        assert!(texte.contains("Aperçu impossible"));
+    }
+
+    #[test]
+    fn changement_attach_modifie_l_apercu() {
+        let mut config = IslansiaConfig::default();
+        config.island.attach = AttachMode::Attached;
+        config.island.edge = Edge::Top;
+        let attached = preview_text(&config);
+        config.island.attach = AttachMode::Detached;
+        let detached = preview_text(&config);
+        assert_ne!(attached, detached);
+    }
+
+    #[test]
+    fn autorite_native_par_compositeur() {
+        use super::native_authority;
+        use islansia_core::capability::CompositorKind;
+
+        let kde = native_authority(CompositorKind::KdePlasma).expect("KDE a une autorité native");
+        assert_eq!(kde.program, "systemsettings");
+        assert!(kde.args.is_empty());
+
+        let denial =
+            native_authority(CompositorKind::Denial).expect("denial a une autorité native");
+        assert_eq!(denial.program, "denial-settings");
+
+        let pleamar_wm =
+            native_authority(CompositorKind::PleamarWm).expect("pleamar-wm a une autorité native");
+        assert_eq!(pleamar_wm.program, "pleamar-wm");
+        assert_eq!(pleamar_wm.args, &["control"]);
+
+        // Hyprland et Unknown : aucun bouton natif — jamais de réglage fantôme.
+        assert!(native_authority(CompositorKind::Hyprland).is_none());
+        assert!(native_authority(CompositorKind::Unknown).is_none());
+    }
+
+    #[test]
+    fn etat_natif_une_seule_lecture_par_source() {
+        use super::state_from_results;
+        use islansia_core::adapter::{CompositorSnapshot, Workspace};
+        use islansia_core::capability::CompositorKind;
+        use islansia_core::IslansiaError;
+
+        let instantane = CompositorSnapshot {
+            compositor: CompositorKind::Unknown,
+            version: None,
+            workspaces: vec![],
+            native_surfaces: vec![],
+        };
+        let echec = IslansiaError::Unsupported {
+            compositor: "test",
+            capability: "snapshot".to_owned(),
+        };
+
+        // Les deux sources répondent : aucun état contradictoire.
+        let etat = state_from_results(
+            Ok(instantane.clone()),
+            Ok(vec![Workspace {
+                id: "1".to_owned(),
+                name: "1".to_owned(),
+                output: None,
+                active: true,
+            }]),
+        );
+        assert!(etat.error.is_none());
+        assert!(etat.snapshot.is_some());
+        assert_eq!(etat.workspaces.len(), 1);
+
+        // L'instantané échoue : pas d'instantané, une erreur — jamais les deux.
+        let etat = state_from_results(Err(echec), Ok(vec![]));
+        assert!(etat.snapshot.is_none());
+        assert!(etat.error.is_some());
+        assert!(etat.workspaces.is_empty());
+
+        // Les workspaces échouent : liste vide, l'instantané reste affiché.
+        let etat = state_from_results(
+            Ok(instantane),
+            Err(IslansiaError::InvalidState("sonde absente".to_owned())),
+        );
+        assert!(etat.snapshot.is_some());
+        assert!(etat.error.is_none());
+        assert!(etat.workspaces.is_empty());
     }
 }
