@@ -131,6 +131,7 @@ impl Banc {
             .env("DBUS_SESSION_BUS_ADDRESS", self.bus())
             .env("ISLANSIA_READY_TIMEOUT_MS", "5000")
             .env("ISLANSIA_STOP_GRACE_MS", "1000")
+            .env("ISLANSIA_CLI", env!("CARGO_BIN_EXE_islansia"))
             .env("LANG", "C.UTF-8")
             .stdin(Stdio::null());
         commande
@@ -498,6 +499,51 @@ fn sigterm_ignore_puis_sigkill_apres_le_delai_de_grace() {
     assert!(!vivant(pid));
     assert_eq!(banc.fin(lancement).code(), Some(137));
     assert!(banc.enregistrement_absent());
+}
+
+#[test]
+fn mode_secours_et_inventaire_delegues_a_la_cli() {
+    let banc = Banc::nouveau();
+    let statut = banc.executer(&["inventory", "status"]);
+    assert_eq!(statut.status.code(), Some(0), "{}", texte(&statut.stderr));
+    let json: serde_json::Value = serde_json::from_slice(&statut.stdout).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({ "preexisting": "unknown", "detected": [] })
+    );
+    let ancienne_option = banc.executer(&["safe-mode", "--no-preexisting-configuration"]);
+    assert_eq!(ancienne_option.status.code(), Some(2));
+    assert!(texte(&ancienne_option.stderr).contains("inventory confirm-empty"));
+    let secours = banc.executer(&["safe-mode"]);
+    assert_eq!(secours.status.code(), Some(4));
+    assert!(texte(&secours.stdout).contains("# Islansia — niveau N2"));
+    assert_eq!(banc.executer(&["inventory"]).status.code(), Some(2));
+    assert_eq!(
+        banc.executer(&["inventory", "confirm-empty"]).status.code(),
+        Some(0)
+    );
+}
+
+#[test]
+fn premier_lancement_signale_l_inventaire_manquant_sans_l_ecrire() {
+    let mut banc = Banc::nouveau();
+    let premier = banc.lancer(|_| {});
+    banc.attendre_pret(premier);
+    assert!(banc
+        .erreurs(premier)
+        .contains("inventaire de l’existant non enregistré"));
+    assert!(!banc.chemin("state/islansia/preexisting.json").exists());
+    assert_eq!(banc.arreter(), ARRETE);
+    assert_eq!(banc.fin(premier).code(), Some(0));
+    assert_eq!(
+        banc.executer(&["inventory", "confirm-empty"]).status.code(),
+        Some(0)
+    );
+    let second = banc.lancer(|_| {});
+    banc.attendre_pret(second);
+    assert!(!banc.erreurs(second).contains("inventaire"));
+    assert_eq!(banc.arreter(), ARRETE);
+    assert_eq!(banc.fin(second).code(), Some(0));
 }
 
 #[test]

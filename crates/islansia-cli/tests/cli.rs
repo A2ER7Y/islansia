@@ -188,6 +188,31 @@ fn detect_hors_session_ne_suppose_aucune_capacite() {
 }
 
 #[test]
+fn doctor_hors_session_rapporte_adapter_unavailable() {
+    let isolation = Isolation::new();
+    let sortie = isolation.executer(&["doctor"]);
+    assert_eq!(sortie.status.code(), Some(0));
+    let json: Value = serde_json::from_slice(&sortie.stdout).unwrap();
+    assert_eq!(json["detected"], "unknown");
+    assert_eq!(json["adapter"], "unknown");
+    assert!(json["snapshot_error"]
+        .as_str()
+        .unwrap()
+        .contains("indisponible"));
+    isolation.assert_aucune_ecriture();
+}
+
+#[test]
+fn focus_workspace_hors_session_retourne_erreur_typer() {
+    let isolation = Isolation::new();
+    let sortie = isolation.executer(&["focus-workspace", "1"]);
+    assert_eq!(sortie.status.code(), Some(2));
+    let erreur = texte(&sortie.stderr);
+    assert!(erreur.starts_with("islansia: "));
+    isolation.assert_aucune_ecriture();
+}
+
+#[test]
 fn commande_inconnue_refusee() {
     let isolation = Isolation::new();
     let sortie = isolation.executer(&["install"]);
