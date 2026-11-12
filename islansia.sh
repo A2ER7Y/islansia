@@ -12,6 +12,11 @@ STATE_HOME=${XDG_STATE_HOME:-"$HOME/.local/state"}/islansia
 PID_FILE="$STATE_HOME/pleamar.pid"
 READY_TIMEOUT_MS=${ISLANSIA_READY_TIMEOUT_MS:-15000}
 STOP_GRACE_MS=${ISLANSIA_STOP_GRACE_MS:-5000}
+WATCHDOG_ENABLED=${ISLANSIA_WATCHDOG:-0}
+WATCHDOG_CRASH_WINDOW_MS=30000
+WATCHDOG_MAX_CRASHES=3
+WATCHDOG_MAX_BACKOFF_MS=5000
+WATCHDOG_BASE_BACKOFF_MS=250
 RECORD='' RECORD_PID='' RECORD_START='' READY_MS=''
 CHILD_PID='' CHILD_START='' CHILD_RECORD=''
 TARGET_DISPLAY='' TARGET_BUS=''
@@ -42,6 +47,13 @@ proc_start_time() {
     IFS=' ' read -r -a fields <<< "$rest"
     [[ ${fields[0]:-Z} != [ZX] && ${fields[19]:-} =~ ^[0-9]+$ ]] || return 1
     printf '%s\n' "${fields[19]}"
+}
+# État du processus (champ 3 de /proc/PID/stat) : R, S, D, T, Z, X…
+proc_state() {
+    local stat
+    { stat=$(< "/proc/$1/stat"); } 2>/dev/null || return 1
+    stat=${stat##*) }
+    printf '%s\n' "${stat:0:1}"
 }
 running_since() {
     local current
@@ -143,6 +155,10 @@ check_no_shell_conflict() {
     for name in quickshell ags ignis eww waybar pleamar; do
         while IFS= read -r pid; do
             if [[ -n $pid ]] && in_target_session "$pid"; then
+                # Un processus stoppé (SIGSTOP, état T) n'occupe plus l'affichage.
+                local state
+                state=$(proc_state "$pid") || state=''
+                [[ $state == T ]] && continue
                 fail "un autre shell ($name) est actif dans cette session ; double lancement refusé."
             fi
         done < <(pgrep -x "$name" || true)
@@ -188,6 +204,11 @@ launch_shell() {
         rm -f -- "$PID_FILE"
         printf 'islansia: enregistrement périmé retiré sans envoyer de signal.\n' >&2
     fi
+    # Sans adaptateur capable de suspendre les surfaces natives, l’existant ne peut pas être
+    # enregistré automatiquement : seul l’utilisateur peut confirmer le vide.
+    if [[ ! -e "$STATE_HOME/preexisting.json" ]]; then
+        printf '%s\n' "islansia: inventaire de l’existant non enregistré : la roue figée reste interdite tant que le vide n’est pas confirmé (islansia.sh inventory status)." >&2
+    fi
     check_no_shell_conflict
     (cd -- "$SCENE_DIR" && pleamar --check "$SCENE_FILE" >/dev/null) \
         || fail "scène refusée par le vérificateur pleamar."
@@ -232,39 +253,128 @@ status_shell() {
         printf '{"recorded_running":false}\n'
     fi
 }
+# Cascade N1 puis rapport N2, menées par la CLI à partir de l’inventaire de l’existant.
 safe_mode() {
-    [[ ${1:-} == '--no-preexisting-configuration' ]] || fail "N1 exige une restauration native ou une confirmation explicite du vide initial."
-    [[ -n ${ISLANSIA_FROZEN_PLEAMAR:-} && -x ${ISLANSIA_FROZEN_PLEAMAR:-} ]] || fail "runtime figé absent ; aucune substitution ne sera téléchargée."
-    [[ -n ${ISLANSIA_FROZEN_MAREA:-} && -f ${ISLANSIA_FROZEN_MAREA:-} ]] || fail "marea-plm figée absente ; restauration native non simulée."
+    [[ $# -eq 0 ]] || fail "usage : islansia.sh safe-mode ; le vide initial se confirme par « islansia.sh inventory confirm-empty »."
     check_no_shell_conflict
-    local runtime
-    runtime=$(readlink -f -- "$ISLANSIA_FROZEN_PLEAMAR")
-    cd -- "$(dirname -- "$ISLANSIA_FROZEN_MAREA")"
-    exec "$runtime" --scene "$(basename -- "$ISLANSIA_FROZEN_MAREA")" --no-hud
+    local executable
+    executable=$(find_cli) || fail "CLI Rust absente ; compilez d’abord le workspace."
+    exec "$executable" safe-mode
+}
+# Boucle de supervision : relance pleamar avec backoff exponentiel,
+# passe en N1 après 3 crashs/30s, ne relance jamais après N2.
+# Activée seulement avec ISLANSIA_WATCHDOG=1.
+watchdog_loop() {
+    local crash_ts=() restart_count=0 now_ms delay_ms level=N0
+    while true; do
+        now_ms=$(now_ms)
+        local -a filtered=()
+        local ts
+        for ts in "${crash_ts[@]}"; do
+            (( now_ms - ts < WATCHDOG_CRASH_WINDOW_MS )) && filtered+=("$ts")
+        done
+        crash_ts=("${filtered[@]}")
+        if [[ $level != N0 ]]; then
+            printf 'islansia: watchdog %s — aucune relance automatique.\n' "$level" >&2
+            return 1
+        fi
+        printf 'islansia: watchdog lance pleamar (essai %d, niveau N0).\n' \
+            "$(( restart_count + 1 ))" >&2
+        local child_start=''
+        (cd -- "$SCENE_DIR" && exec pleamar --scene "$SCENE_FILE" --no-hud) &
+        CHILD_PID=$!
+        child_start=$(proc_start_time "$CHILD_PID") || { wait "$CHILD_PID" 2>/dev/null || true; child_start=''; }
+        if [[ -n $child_start ]]; then
+            (umask 077 && printf '%s %s\n' "$CHILD_PID" "$child_start" > "$PID_FILE.tmp")
+            mv -f -- "$PID_FILE.tmp" "$PID_FILE" 2>/dev/null || true
+        fi
+        local status=0
+        { wait "$CHILD_PID"; } 2>/dev/null || status=$?
+        rm -f -- "$PID_FILE"
+        local signal_name=''
+        if (( status > 128 )); then
+            local sig=$(( status - 128 ))
+            signal_name=" (signal $sig)"
+        fi
+        printf 'islansia: pleamar arrêté (code %d)%s.\n' "$status" "$signal_name" >&2
+        crash_ts+=("$now_ms")
+        local exponent=$(( restart_count > 5 ? 5 : restart_count ))
+        delay_ms=$(( WATCHDOG_BASE_BACKOFF_MS * (1 << exponent) ))
+        (( delay_ms > WATCHDOG_MAX_BACKOFF_MS )) && delay_ms=$WATCHDOG_MAX_BACKOFF_MS
+        restart_count=$(( restart_count + 1 ))
+        if (( ${#crash_ts[@]} >= WATCHDOG_MAX_CRASHES )); then
+            level=N1
+            printf 'islansia: watchdog — %d crashs en moins de %d secondes, passage en N1.\n' \
+                "$WATCHDOG_MAX_CRASHES" "$(( WATCHDOG_CRASH_WINDOW_MS / 1000 ))" >&2
+            safe_mode || true
+            level=N2
+            printf 'islansia: watchdog — N1 épuisé, passage en N2.\n' >&2
+            return 1
+        fi
+        printf 'islansia: watchdog attend %d ms avant la prochaine relance.\n' "$delay_ms" >&2
+        sleep "$(printf '%.3f' "$(bc <<< "scale=3; $delay_ms / 1000")")"
+    done
+}
+launch_watchdog() {
+    [[ -f "$SCENE_DIR/$SCENE_FILE" ]] || fail "scène principale absente."
+    install -d -m 700 "$STATE_HOME"
+    if read_record; then
+        if instance_alive "$RECORD_PID" "$RECORD_START"; then
+            fail "Islansia est déjà lancé par ce lanceur ; utilisez status ou stop."
+        fi
+        rm -f -- "$PID_FILE"
+        printf 'islansia: enregistrement périmé retiré sans envoyer de signal.\n' >&2
+    fi
+    if [[ ! -e "$STATE_HOME/preexisting.json" ]]; then
+        printf '%s\n' "islansia: inventaire de l’existant non enregistré : la roue figée reste interdite tant que le vide n’est pas confirmé (islansia.sh inventory status)." >&2
+    fi
+    check_no_shell_conflict
+    (cd -- "$SCENE_DIR" && pleamar --check "$SCENE_FILE" >/dev/null) \
+        || fail "scène refusée par le vérificateur pleamar."
+    command -v bc >/dev/null 2>&1 || fail "bc est requis pour le calcul des délais du watchdog."
+    watchdog_loop
+}
+launch() {
+    if (( WATCHDOG_ENABLED )); then
+        shift 2>/dev/null || true
+        launch_watchdog "$@"
+    else
+        launch_shell "$@"
+    fi
 }
 config_ui() {
-    if command -v islansia-settings >/dev/null 2>&1; then exec islansia-settings "$@"
+    if [[ -n ${ISLANSIA_SETTINGS:-} && -x ${ISLANSIA_SETTINGS:-} ]]; then exec "$ISLANSIA_SETTINGS" "$@"
+    elif command -v islansia-settings >/dev/null 2>&1; then exec islansia-settings "$@"
     elif [[ -x "$ROOT/target/debug/islansia-settings" ]]; then exec "$ROOT/target/debug/islansia-settings" "$@"
     fi
     fail "application Paramètres non compilée dans cet environnement."
 }
 case ${1:-help} in
-    launch) [[ $# -eq 1 ]] || fail "usage : islansia.sh launch"; launch_shell ;;
+    launch) [[ $# -eq 1 ]] || fail "usage : islansia.sh launch"; launch "$@" ;;
     stop) [[ $# -eq 1 ]] || fail "usage : islansia.sh stop"; stop_shell ;;
     status) status_shell ;;
     detect|capabilities) cli detect ;;
     default-config) cli default-config ;;
     check-config) [[ $# -eq 2 ]] || fail "usage : islansia.sh check-config FICHIER"; cli check-config "$2" ;;
     doctor)
-        cli detect
+        cli doctor
         if command -v pleamar >/dev/null 2>&1; then
             (cd -- "$SCENE_DIR" && pleamar --check "$SCENE_FILE" >/dev/null)
             printf '{"scene_syntax":"accepted_only_after_version_verification"}\n'
         else printf '{"scene_syntax":"not_validated_pleamar_absent"}\n'; fi
         ;;
+    focus-workspace)
+        [[ $# -eq 2 ]] || fail "usage : islansia.sh focus-workspace ID"
+        cli focus-workspace "$2"
+        ;;
+    list-workspaces) cli list-workspaces ;;
+    session-manuelle) "$ROOT/scripts/session-manuelle.sh" ;;
     debug-report) cli detect ;;
     config) shift; config_ui "$@" ;;
     safe-mode) shift; safe_mode "$@" ;;
+    inventory)
+        [[ $# -eq 2 && ( $2 == status || $2 == confirm-empty ) ]] || fail "usage : islansia.sh inventory status|confirm-empty"
+        cli inventory "$2" ;;
     install|update|plugins|mods|uninstall) fail "commande $1 non implémentée : aucune modification n’a été effectuée." ;;
     help|--help|-h)
         cat <<'EOF'
@@ -276,8 +386,13 @@ Usage : islansia.sh COMMANDE
   default-config              Configuration par défaut sur stdout
   check-config FICHIER        Validation en mémoire, sans sauvegarde
   config [--page ID]          Application Paramètres si elle est compilée
-  safe-mode --no-preexisting-configuration
-                             Roue figée fournie explicitement par l’utilisateur
+  focus-workspace ID          Active le workspace natif si le compositeur le permet
+  list-workspaces             Liste les workspaces natifs si le compositeur le permet
+  session-manuelle            Ouvre un terminal dans une session Wayland jetable (KWin imbriqué)
+  inventory status            Inventaire de l’existant et shells détectés
+  inventory confirm-empty     Confirme le vide initial, refusé si un shell est détecté
+  safe-mode                   Cascade N1 puis rapport N2 ; la roue figée vient de
+                              ISLANSIA_FROZEN_PLEAMAR et ISLANSIA_FROZEN_MAREA
 Les commandes install/update/plugins/mods/uninstall refusent tant que leur
 transaction et leurs tests ne sont pas implémentés.
 EOF

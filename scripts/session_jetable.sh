@@ -344,6 +344,53 @@ scenario_lanceur_interrompu() {
     verifier A10c "Enregistrement" absent "$(enregistrement)"
 }
 
+surface_pleamar_visible() { [[ -n $(kwin_fenetres | grep '^pleamar|' || true) ]]; }
+proc_env_valeur() { tr '\0' '\n' < "/proc/$1/environ" 2>/dev/null | sed -n "s/^$2=//p"; }
+# La roue figée marea-plm n’est pas chargée : la scène locale shell/safe-mode.plm, lancée par le
+# pleamar épinglé, la remplace dans ces deux scénarios.
+roue_de_substitution() {
+    mkdir -p "$T/roue"
+    cp -- "$ROOT/shell/safe-mode.plm" "$T/roue/"
+}
+
+scenario_secours_inventaire_inconnu() {
+    local code=0
+    roue_de_substitution
+    rm -f -- "$T/state/islansia/preexisting.json"
+    timeout 30 env ISLANSIA_FROZEN_PLEAMAR="$T/bin/pleamar" ISLANSIA_FROZEN_MAREA="$T/roue/safe-mode.plm" \
+        "$ROOT/islansia.sh" safe-mode > "$T/journal/a11.out" 2> "$T/journal/a11.err" || code=$?
+    verifier A11 "safe-mode, inventaire inconnu : rapport N2" 4 "$code"
+    contient A11b "Rapport N2 affiché" "# Islansia — niveau N2" "$T/journal/a11.out"
+    contient A11c "Roue figée refusée sans vide confirmé" "absence de configuration préexistante non confirmée" "$T/journal/a11.out"
+    verifier A11d "Surfaces pleamar" aucune "$(etat_surface "$(kwin_fenetres | grep -c '^pleamar|' || true)")"
+    verifier A11e "Rapport N2 écrit en 0600" 600 "$(stat -c %a "$T/state/islansia/n2-report.md" 2>/dev/null)"
+}
+
+scenario_secours_roue_figee() {
+    local secours pid
+    roue_de_substitution
+    verifier A12 "inventory confirm-empty dans la session vide" '{"preexisting":"absent"}' "$(lanceur inventory confirm-empty 2>&1)"
+    env ISLANSIA_FROZEN_PLEAMAR="$T/bin/pleamar" ISLANSIA_FROZEN_MAREA="$T/roue/safe-mode.plm" \
+        "$ROOT/islansia.sh" safe-mode > "$T/journal/a12.out" 2> "$T/journal/a12.err" &
+    secours=$!
+    if ! attendre 20000 surface_pleamar_visible; then
+        consigner A12b "Roue figée affichée" "surface 640×150 au centre" absente ECHEC
+        kill -TERM "$secours" 2>/dev/null || true
+        fin_de "$secours"
+        return
+    fi
+    verifier A12b "Roue figée affichée (classe|titre|x|y|l|h|sortie)" 'pleamar||640|465|640|150|Virtual-0 ' \
+        "$(kwin_fenetres | grep '^pleamar|' | tr '\n' ' ')"
+    capturer roue-figee 660x170+630+455
+    pid=$(pleamar --say safe-mode hello 2>/dev/null | grep -o 'pid [0-9]*' | cut -d ' ' -f 2)
+    verifier A12c "Roue figée sans relance automatique (PLEAMAR_NO_RELAUNCH)" 1 "$(proc_env_valeur "$pid" PLEAMAR_NO_RELAUNCH)"
+    contient A12d "Route annoncée par safe-mode" '"route":"frozen_marea_plm"' "$T/journal/a12.out"
+    pleamar --say safe-mode quit >/dev/null 2>&1 || true
+    fin_de "$secours"
+    verifier A12e "Roue figée quittée proprement : code de safe-mode" 0 "$CODE"
+    verifier A12f "Surfaces pleamar après la sortie" aucune "$(etat_surface "$(kwin_fenetres | grep -c '^pleamar|' || true)")"
+}
+
 fenetre_parametres() { kwin_fenetres | grep -F "|$TITRE_PARAMETRES|" | head -n 1 || true; }
 fenetre_visible() { [[ -n $(fenetre_parametres) ]]; }
 fenetre_ou_fin() { fenetre_visible || termine "$1"; }
@@ -486,6 +533,8 @@ dedans() {
         scenario_jamais_pret
         scenario_rechargement_invalide
         scenario_lanceur_interrompu
+        scenario_secours_inventaire_inconnu
+        scenario_secours_roue_figee
         scenarios_parametres
         controle_chemins_personnels
     else
