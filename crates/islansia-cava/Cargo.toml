@@ -13,3 +13,18 @@ path = "src/main.rs"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# Passe 33 (Phase 2 P2-1) : verrou exclusif de pont par cible canonique —
+# même approche que islansia-core (generation.rs::try_lock : flock(2) rustix).
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "0.38.21", features = ["fs"] }
+# Passe 33 : gestionnaire de signaux SIGINT/SIGTERM/SIGHUP/SIGQUIT —
+# sigaction(2) + unlink(2) async-signal-safe (nettoyage conf/tmp avant la mort).
+libc = "0.2"
+
+# Passe 22 : parité OKLCH cava↔core. Dépendance de TEST seulement (chemin) :
+# le binaire de production ne compile pas islansia-core ; les tests vérifient
+# que `energy_to_hex_oklch` (copie locale) et `islansia_core::color`
+# (autorité) produisent les mêmes #rrggbb, plutôt que de fusionner la crate.
+[dev-dependencies]
+islansia-core = { path = "../islansia-core" }

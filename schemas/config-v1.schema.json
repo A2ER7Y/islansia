@@ -375,6 +375,34 @@
           "type": "boolean"
         }
       }
+    },
+    "panel_variant": {
+      "enum": [
+        "a",
+        "b"
+      ]
+    },
+    "panel_lens_path": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "glass_mix": {
+      "$comment": "réglage optionnel : sérialisé seulement si renseigné (absent = pas géré, jamais null)",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "audio_volume": {
+      "$comment": "réglage optionnel : sérialisé seulement si renseigné (absent = pas géré, jamais null)",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "brightness_level": {
+      "$comment": "réglage optionnel : sérialisé seulement si renseigné (absent = pas géré, jamais null)",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
     }
   },
   "required": [

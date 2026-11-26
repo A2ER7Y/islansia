@@ -9,3 +9,7 @@
 .DS_Store
 __pycache__/
 *.pyc
+
+# Captures personnelles (non publiées)
+idée avec image/
+screen des teste fait par le master/

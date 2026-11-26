@@ -1,0 +1,57 @@
+// ============================================================================
+// vitreus-palette.plm — palette « Vitreus d'Islansia » (M3 de la matrice).
+//
+// Patron : Vitreus `palette-live.plm` (library de `let rgb(pal_*_r…)` alimentée
+// par des faits déclarés dans la scène importatrice — patron vérifié PIN-OK,
+// sonde t6) et tokens de `palette.default.plm:8-19`.
+//
+// Provenance Vitreus : dépôt natepayn3/Vitreus, commit ba3fcd6 (2026-11-14),
+// MIT — voir NOTICE-VITREUS-MIT.md et LICENSE-Vitreus-MIT.txt (à côté).
+//
+// Les 11 tokens sont STATIQUES (une seule langue « glass » en V1 — pas de
+// chaîne de thèmes côté backend Islansia, matrice §2) ; l'ACCENT est VIVANT :
+// couleur CAVA réelle (zone top-left, OKLCH calculé par islansia-cava) au
+// dessus du seuil d'énergie, repli `mint` au silence (snap 0 côté Luau).
+// Les faits `color_avg` / `color_hl_R/G/B` sont déclarés dans la scène
+// importatrice (vitreus-island.plm) — une library ne déclare pas de faits.
+//
+// PIN 0.4.31 — sonde p3 (scratch s1-probes) : `if()` est l'if NUMÉRIQUE
+// (« rgb(r, g, b) makes a colour, not a number ») — le choix de couleur se
+// fait donc canal par canal dans rgb(). Sortie : `p3-palette.plm: ok`.
+// ============================================================================
+
+library VitreusPalette {
+    // ── tokens statiques Vitreus (vitréus palette.default.plm:8-19) ──
+    let ink    = #f5f7f5    // texte principal
+    let faint  = #c2c7cc    // texte secondaire
+    let mint   = #9ed6bd    // accent au repos / repli
+    let mintlo = #6cbc9c    // accent bas
+    let minthi = #dcf8ec    // accent très clair (surfaces claires)
+    let onmint = #10161a    // texte SUR l'accent mint
+    let tint   = #1b2127    // couleur de verre (barre)
+    let panel  = #161a1f    // fond des panneaux
+    let deep   = #0b0e11    // ombres / fond profond
+    let off    = #3a4048    // éléments éteints / pistes de slider
+    let alert  = #ef4444    // alerte (appel entrant)
+
+    // ── repli mint en composantes (pour l'accent par canaux) ──
+    // #9ed6bd = (158, 214, 189) / 255
+    let mint_r = 158 / 255
+    let mint_g = 214 / 255
+    let mint_b = 189 / 255
+
+    // ── ACCENT VIVANT (M3) ──
+    // Équivalent sémantique exact de la forme demandée
+    // `let accent = if(color_avg > 0.5, rgb(color_hl_R, color_hl_G, color_hl_B), mint)`
+    // — écrite canal par canal parce que `if()` du pin 0.4.31 est l'if
+    // numérique (sonde p3, sortie verbatim dans le rapport S1).
+    let accent = rgb(
+        if(color_avg > 0.5, color_hl_R, mint_r),
+        if(color_avg > 0.5, color_hl_G, mint_g),
+        if(color_avg > 0.5, color_hl_B, mint_b))
+
+    // ── battement (M9) ──
+    // Énergie CAVA moyenne LISSÉE (0..100, EMA 0.35/0.12, snap 0 au silence),
+    // écrite par le Luau. Pilote le rim du verre : `10% + 14% * (beat / 100)`.
+    let beat = color_avg
+}

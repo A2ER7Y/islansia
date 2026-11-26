@@ -19,6 +19,32 @@
 #                 par le haut après avoir dépassé ~1)
 #   T8 pause    : media.playing == 0 (aucun lecteur) pendant toute la fenêtre
 #                 et la phase avance pourtant à vitesse nominale
+#   T9 span     : NON-DÉSYNCHRONISATION (passe 49, P3-9 — le span a UNE source,
+#                 la scène) :
+#     T9a/T9b   fact.title_span_px (publié par les règles de la scène) ==
+#               title_w_px + title_clip_px + 4·title_fade_px, compact ET étendu
+#               — le span que consomme le Luau est bien celui de la scène ;
+#     T9c       STRUCTURE : island.luau lit fact.title_span_px et ne recopie
+#               AUCUNE formule de span (l'ancien `current_span()` recalculait
+#               texte+fenêtre+4×fondu — double source supprimée passe 49 ;
+#               divergence mesurée sonde P2 : 94.15 px/s rendus pour une scène
+#               *6 vs Luau *4, invisible au harnais d'alors) ;
+#     T10a/T10b AUTO-RÉPARATION du pont : title_span_px effacé (--say fact … 0)
+#               → le Luau bascule title_span_req → la règle de la scène
+#               republie (≤ 1 tour de poll) et le cycle repart — le pont
+#               scène→Luau ne peut pas rester cassé silencieusement.
+#   T11 cycle   (passe 53, P3-19) : le timer 60 Hz du titre ne tourne QUE si le
+#               titre est rendu (`mode == 1 and media.length > 0`, island.plm) —
+#               T11a hors piste : phase figée au centre ; T11b piste réinjectée
+#               (faux MPRIS allégé : media.length via --say, le service ne
+#               re-publie que sur événement) : le cycle repart ; T11c hors mode
+#               lecteur : figé. RED mesuré avant lot (sonde /tmp, code d'alors) :
+#               la phase AVANÇAIT à vide (0.7406→0.9184 avec length 0 ;
+#               0.1482→0.3239 hors mode lecteur) — l'annulation amont existe
+#               (cancel(id), pleamar logic_luau.rs:998), option (a) du lot.
+#   T4/T6 sont désormais calculés avec le span CANONIQUE (fact.title_span_px) :
+#   si le Luau utilisait un span différent de celui de la scène, l'erreur de
+#   phase T4b explose (≈ 0.1 sur 2.3·T pour le cas *6/*4 de la sonde P2).
 #
 # usage : scripts/test_moteur_titre.sh
 # env   : ISLANSIA_PLEAMAR (binaire pleamar), WAYLAND_DISPLAY/XDG_RUNTIME_DIR
@@ -51,6 +77,24 @@ cp "$ROOT/shell/palette.plm" "$T/palette.plm"
 # UNE SEULE copie (--screen) : le store de facts est GLOBAL entre les copies
 # de `screens: each` (dernier écrivain gagnant, mesuré passe 13).
 TEST_SCREEN=${ISLANSIA_TEST_SCREEN:-HDMI-A-2}
+# Passe 47 — la sortie demandée est VÉRIFIÉE avant le lancement (piège passe 39 :
+# un nom qui ne correspond à AUCUNE sortie lance une instance vivante 0 surface,
+# « waiting for one to appear », et toutes les lectures --say rendent des valeurs
+# initiales — jamais un vert mensonger). LECTURE SEULE du bureau réel.
+if command -v kscreen-doctor >/dev/null 2>&1 && [[ -n ${WAYLAND_DISPLAY:-} && -n ${XDG_RUNTIME_DIR:-} && -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then
+    # kscreen-doctor colore sa sortie (séquences ANSI constatées passe 47 :
+    # « \033[01;32mOutput: \033[0;0m1 DP-3 ») — le strip doit précéder tout
+    # grep, sinon « Output: [0-9]+ » ne matche jamais.
+    LISTE_SORTIES=$(kscreen-doctor -o 2>&1 | sed -E 's/\x1b\[[0-9;]*m//g' | grep "Output:" || true)
+    # Reprise : kscreen-doctor est parfois muet (course au démarrage de KWin,
+    # constaté passe 47) — on ne refuse que s'il RÉPOND sans la sortie demandée.
+    [[ -n $LISTE_SORTIES ]] || LISTE_SORTIES=$(kscreen-doctor -o 2>&1 | sed -E 's/\x1b\[[0-9;]*m//g' | grep "Output:" || true)
+    if [[ -n $LISTE_SORTIES ]] && ! echo "$LISTE_SORTIES" | grep -Eq "Output: [0-9]+ ${TEST_SCREEN}([[:space:]]|$)"; then
+        echo "ECHEC: sortie '$TEST_SCREEN' absente du bureau réel (kscreen-doctor -o) — harnais refusé (fail-fast, piège passe 39 : instance vivante 0 surface)"; exit 1
+    fi
+    # kscreen muet/illisible : pas de conclusion anticipée — la vérification
+    # du journal après lancement reste l'autorité (fail-fast de toute façon).
+fi
 python3 - "$T/sonde_test_titre.plm" <<'PYEOF'
 import sys
 p = sys.argv[1]
@@ -95,8 +139,9 @@ every(16, function()
     if not tp_started then
         if fact.tp_go == 1 then
             tp_started = true
-            last_title = nil           -- force un redémarrage propre du cycle
-            restart_title()
+            restart_title()            -- redémarrage propre du cycle
+                                   -- (passe 38 : la déduplication vit dans le
+                                   -- diff du tick — plus de last_title)
         end
         return
     end
@@ -105,8 +150,14 @@ every(16, function()
             tp_t0 = os.clock()         -- le DERNIER 0.5 avant le mouvement = le départ
         else
             tp_armed = true
-            tp_span = (fact.title_w_px or 0) + (fact.title_clip_px or 0) + 4 * (fact.title_fade_px or 0)
-            if tp_t0 == nil or tp_span <= 1 then return end
+            -- PASSE 49 (P3-9) : le span de référence est le fact CANONIQUE
+            -- publié par la scène (title_span_px) — plus la reconstruction
+            -- texte+fenêtre+4×fondu, qui ne pouvait pas voir une divergence
+            -- scène/Luau (auto-cohérente avec la formule du Luau, sonde P2).
+            -- Si le pont est cassé (fact absent/0), le pont ne s'arme pas :
+            -- tp_done reste 0 et T4a échoue — jamais de vert mensonger.
+            tp_span = fact.title_span_px
+            if tp_t0 == nil or tp_span == nil or tp_span <= 1 then return end
             local T = tp_span / TP_V
             -- instants demandés : t = 0, 0.5T, 1T, 2.3T (relatifs au départ)
             local offs = { { 1, 0.0 }, { 2, 0.5 * T }, { 3, 1.0 * T }, { 4, 2.3 * T } }
@@ -175,6 +226,30 @@ for _ in $(seq 1 40); do
 done
 sleep 1
 
+# Passe 47 — l'attachement est VÉRIFIÉ depuis le journal : la ligne
+# « render · surface 0 on <sortie> · W×128 » est la preuve que la sonde est
+# SUR la sortie demandée. Sans surface (piège passe 39) ou attachée
+# ailleurs (ordre des sorties changé au retour d'un câble), le harnais
+# s'arrête TOUT DE SUITE — jamais de vert mensonger sur des valeurs initiales.
+SURFACE_LINE=""
+for _ in $(seq 1 24); do
+    SURFACE_LINE=$(grep -m1 "surface 0 on " "$T/journal.log" 2>/dev/null || true)
+    [[ -n $SURFACE_LINE ]] && break
+    sleep 0.25
+done
+if [[ -z $SURFACE_LINE ]]; then
+    echo "ECHEC: aucune surface placée en 6 s — instance vivante 0 surface (piège passe 39) ; sortie demandée: $TEST_SCREEN"
+    echo "---- journal ----"; tail -5 "$T/journal.log"
+    exit 1
+fi
+if ! echo "$SURFACE_LINE" | grep -q "surface 0 on ${TEST_SCREEN} "; then
+    ATTACHEE=$(echo "$SURFACE_LINE" | sed -E 's/.*surface 0 on ([^ ]+).*/\1/')
+    echo "ECHEC: sonde attachée à '$ATTACHEE' au lieu de '$TEST_SCREEN' (fail-fast) — $SURFACE_LINE"
+    exit 1
+fi
+W_JOURNAL=$(echo "$SURFACE_LINE" | sed -E 's/.*surface 0 on [^ ]+ · ([0-9]+)×[0-9]+.*/\1/')
+echo "PASS T0 attachement vérifié: $SURFACE_LINE"
+
 FAILS=0
 say()  { "$PLEAMAR" --say sonde_test_titre "$@" >/dev/null 2>&1; }
 get()  { "$PLEAMAR" --say sonde_test_titre "get $1" 2>/dev/null | tail -1; }
@@ -188,6 +263,12 @@ LONG='Un titre de test suffisamment long pour deborder de la fenetre du titre (f
 SHORT='Mme Pavoshko'
 sleep 1
 say "fact mode 1"; sleep 0.7
+# Passe 53 (P3-19) — fausse piste : media.length injecté via --say. C'est un
+# fait de service et le bus est PRIVÉ sans lecteur : le service media ne
+# re-publie que sur un événement MPRIS, l'injection tient (mesuré sonde). Le
+# titre n'est rendu qu'en `mode == 1 and media.length > 0` : T4..T8 exigent
+# cet état visible pour que le moteur tourne ; T11 le bascule (cycle de vie).
+say "fact media.length 180"; sleep 0.3
 
 # ---- T1 en compact : un titre qui tient est immobile au centre ----
 say "text media.title $SHORT"; sleep 1.5
@@ -200,14 +281,53 @@ check "T1b immobilité dans le temps" "$P2" "$P1" 0.001
 # ---- T2 + T3 en compact : fenêtre (règle cava) et fondu ----
 say "text media.title $LONG"; sleep 3
 WIN=$(get title_clip_px); FADE=$(get title_fade_px); AV=$(get t_avail_px); SW=$(get screen.width)
+WPX=$(get title_w_px); SPANPX=$(get title_span_px)
+# Passe 47 — cohérence largeur : la surface du journal et screen.width lu par
+# --say doivent décrire le MÊME écran (store global, une seule copie).
+if [[ "$W_JOURNAL" != "$SW" ]]; then
+    echo "FAIL T0b cohérence largeur: journal=$W_JOURNAL vs screen.width=$SW"; FAILS=$((FAILS+1))
+else
+    echo "PASS T0b cohérence largeur ($SW px)"
+fi
 check "T2a fenêtre compacte = règle cava" "$WIN" \
     "$(python3 -c "print(min($AV-$SW*0.0104, $AV-2*($SW*0.001+$SW*0.015*0.45+$SW*0.001)))")" 0.5
 check "T3a fondu compact = min(max(win·6%, 0.8%·W), 1.04%·W)" "$FADE" \
     "$(python3 -c "print(min(max($WIN*0.06, $SW*0.008), $SW*0.0104))")" 0.5
+# Passe 49 (P3-9) — NON-DÉSYNCHRONISATION : le span publié par la scène est
+# exactement la somme de ses composantes au même instant. Toute dérive de la
+# formule de la scène (ou un pont incomplet) rend cette égalité fausse.
+check "T9a NON-DÉSYNC compact: title_span_px == texte + fenêtre + 4×fondu" "$SPANPX" \
+    "$(python3 -c "print($WPX + $WIN + 4*$FADE)")" 0.5
 
 # ---- T4..T8 : fenêtre d'observation silencieuse (aucun --say) ----
+# Passe 47 — la durée d'observation est DÉRIVÉE de la géométrie réelle lue ;
+# PASSE 49 (P3-9) — elle l'est désormais depuis le span CANONIQUE publié par
+# la scène (fact.title_span_px ; anciennement reconstruit texte+fenêtre+4×fondu,
+# reconstruction aveugle à une divergence scène/Luau — sonde P2). T = span/90
+# px/s ; le pont publie à 2.3·T + 0.4 s. L'ancien `sleep 22` codé en dur ne
+# tenait que sur 1920 (span 828 px → 21.6 s, marge 0,43 s) ; sur 2560 (fenêtre
+# 160, fondu
+# 20.5 → span 888.6 px) la publication tombe à 23.1 s — c'est l'exacte cause
+# des 4 échecs T4a/T4b/T6/T7 constatés après l'hotplug HDMI-A-2 (sonde alors
+# épinglée DP-3 par ISLANSIA_TEST_SCREEN) : le pont, LUI, publiera tp_done=4,
+# err≈0.0008, 90.0 px/s et 2 wraps à t+23 s (mesuré passe 47, diag 3).
+# Passe 49 — si le span canonique n'est pas publié, FAIL-FAST (jamais de
+# fenêtre d'observation sur des valeurs initiales).
+ATTENTE=$(python3 - "$SPANPX" <<'PYEOF'
+import sys
+try:
+    span = float(sys.argv[1])
+except ValueError:
+    sys.exit(1)
+print(round(2.3 * span / 90 + 2.5))
+PYEOF
+) || ATTENTE=""
+if [[ -z $ATTENTE || $ATTENTE -lt 6 ]]; then
+    echo "ECHEC: fenêtre d'observation indéterminable (title_span_px='$SPANPX' — span canonique non publié ?)"; exit 1
+fi
+echo "PASS T0c fenêtre d'observation dérivée: ${ATTENTE}s (span canonique lu)"
 say "fact tp_go 1"
-sleep 22
+sleep "$ATTENTE"
 DONE=$(get tp_done); ERR=$(get tp_err); LO=$(get tp_lo); HI=$(get tp_hi)
 SPD=$(get tp_speed); WRAPS=$(get tp_wraps); SPAN=$(get tp_span); PLAYING=$(get media.playing)
 if [[ "$DONE" == 4 ]]; then echo "PASS T4a 4 instants échantillonnés (t=0, 0.5T, 1T, 2.3T)"; else echo "FAIL T4a: tp_done=$DONE"; FAILS=$((FAILS+1)); fi
@@ -235,10 +355,74 @@ check "T1c seuil étendu (phase immobile à 0.5)" "$P1" 0.5 0.01
 check "T1d immobilité dans le temps (étendu)" "$P2" "$P1" 0.001
 say "text media.title $LONG"; sleep 3
 WIN=$(get title_clip_px); FADE=$(get title_fade_px); AV=$(get t_avail_px)
+WPX=$(get title_w_px); SPANPX=$(get title_span_px)
 check "T2b fenêtre étendue = règle cava" "$WIN" \
     "$(python3 -c "print(min($AV-$SW*0.0104, $AV-2*($SW*0.001+$SW*0.015+$SW*0.001)))")" 0.5
 check "T3b fondu étendu = min(max(win·6%, 0.8%·W), 1.04%·W)" "$FADE" \
     "$(python3 -c "print(min(max($WIN*0.06, $SW*0.008), $SW*0.0104))")" 0.5
+check "T9b NON-DÉSYNC étendu: title_span_px == texte + fenêtre + 4×fondu" "$SPANPX" \
+    "$(python3 -c "print($WPX + $WIN + 4*$FADE)")" 0.5
+
+# ---- T10 : AUTO-RÉPARATION du pont span (passe 49, P3-9) ----
+# Effacement SIMULÉ du fact (l'état exact d'un premier chargement à chaud, où
+# aucune règle `on change` ne tire) : sans le poke du Luau, le span resterait
+# 0 et le titre resterait figé au centre jusqu'au prochain changement de
+# texte/fenêtre. Attendu : advance/poll bascule title_span_req → la règle
+# `on change title_span_req` de la scène republie → le cycle repart, en moins
+# de deux tours de poll (~1 s).
+say "fact title_span_px 0"; sleep 1.8
+SPAN2=$(get title_span_px)
+check "T10a span republié par la règle de requête (poke Luau)" "$SPAN2" \
+    "$(python3 -c "print($WPX + $WIN + 4*$FADE)")" 0.5
+PH1=$(get title_phase); sleep 1.2; PH2=$(get title_phase)
+if python3 -c "
+d = abs(($PH2) - ($PH1))
+d = min(d, 1 - d)
+exit(0 if d > 0.01 else 1)"; then
+    echo "PASS T10b cycle reparti après réparation (phase $PH1 -> $PH2)"
+else
+    echo "FAIL T10b: phase figée ($PH1 -> $PH2) — le pont span ne se répare pas"; FAILS=$((FAILS+1))
+fi
+
+# ---- T11 : CYCLE DE VIE du timer (passe 53, P3-19) ----
+# Le titre n'est rendu qu'en `mode == 1 and media.length > 0` (island.plm).
+# Hors de cet état, le timer 60 Hz est ANNULÉ (cancel(id), amont) et la phase
+# reste posée au centre par stop_title_scroll. RED mesuré avant lot : voir
+# l'en-tête (la phase avançait à vide). T11b couvre le re-démarrage au retour
+# de piste (sondage every(500) / restart_title du diff du tick passe 38) et le
+# garde `if scroll_timer then return end` interdit le double départ (T4b, qui
+# exige la formule exacte pendant toute la fenêtre, l'épingle de fait).
+say "fact media.length 0"; sleep 1.2
+PA=$(get title_phase); sleep 1.3; PB=$(get title_phase)
+check "T11a hors piste: phase immobile" "$PB" "$PA" 0.001
+check "T11a hors piste: repos au centre" "$PB" 0.5 0.01
+say "fact media.length 180"; sleep 1.5
+PC=$(get title_phase); sleep 1.3; PD=$(get title_phase)
+if python3 -c "
+d = abs(($PD) - ($PC))
+d = min(d, 1 - d)
+exit(0 if d > 0.01 else 1)"; then
+    echo "PASS T11b piste injectée: cycle reparti ($PC -> $PD)"
+else
+    echo "FAIL T11b: phase figée ($PC -> $PD) — pas de re-démarrage au retour de piste"; FAILS=$((FAILS+1))
+fi
+say "fact mode 0"; sleep 1.2
+PE=$(get title_phase); sleep 1.3; PF=$(get title_phase)
+check "T11c hors mode lecteur: phase immobile" "$PF" "$PE" 0.001
+say "fact mode 1"
+
+# ---- T9c : STRUCTURE — une seule formule de span (passe 49, P3-9) ----
+# Le Luau doit LIRE le fact canonique et ne plus recopier l'addition
+# (texte+fenêtre+4×fondu) : la recopie est la double source de vérité que la
+# passe 49 supprime (divergence rendue mesurable : sonde P2, 94.15 px/s).
+if grep -q 'fact\.title_span_px' "$ROOT/shell/island.luau" \
+   && ! grep -Eq 'title_w_px or 0\) \+ \(fact\.title_clip_px|4 \* \(fact\.title_fade_px' "$ROOT/shell/island.luau" \
+   && grep -q 'fact title_span_px = 0' "$ROOT/shell/island.plm" \
+   && grep -q 'title_span_px = title_span' "$ROOT/shell/island.plm"; then
+    echo "PASS T9c source unique (le Luau lit fact.title_span_px, aucune formule recopiée)"
+else
+    echo "FAIL T9c: double source de vérité du span (formule recopiée dans island.luau ou pont absent)"; FAILS=$((FAILS+1))
+fi
 say "fact expanded false"
 
 say "quit"; sleep 1

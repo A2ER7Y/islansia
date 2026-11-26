@@ -8,7 +8,7 @@
 
 pub mod adapter;
 pub mod adapter_factory;
-mod atomic;
+pub mod atomic;
 pub mod capability;
 #[cfg(unix)]
 pub mod cava_bridge;
@@ -28,6 +28,8 @@ pub mod media;
 pub mod pleamar_wm_adapter;
 pub mod plugin;
 pub mod privacy;
+pub mod projection;
+pub mod runtime_instance;
 pub mod safe_mode;
 pub mod supervisor;
 

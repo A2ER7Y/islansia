@@ -68,18 +68,18 @@ export ISLANSIA_SETTINGS="$SETTINGS"
 export PATH="$ROOT:$T/bin:/usr/bin:/bin"
 export LANG=C.UTF-8
 
-# Color Engine CAVA en arrière-plan. Il écrit dans le dossier `files` de la
-# scène pleamar (`$XDG_DATA_HOME/pleamar/island/state/colors.json`), lu par le
-# watcher natif `sys.watch("files:state/colors.json")` du Luau. Le dossier est
-# créé par islansia-cava lui-même (write atomique avec create_dir_all).
-CAVA_BIN="$ROOT/target/release/islansia-cava"
-if [[ -x $CAVA_BIN ]]; then
-    # owner = file_stem de la scène island.plm = "island"
-    CAVA_OUTPUT="$XDG_DATA_HOME/pleamar/island/state/colors.json"
-    "$CAVA_BIN" --output "$CAVA_OUTPUT" &
-    CAVA_PID=$!
-    trap 'kill $CAVA_PID 2>/dev/null' EXIT
-fi
+# Color Engine CAVA (P2-9, passe 41) : le pont n'est PLUS lancé ici. Le
+# lancement officiel `islansia.sh launch` démarre désormais islansia-cava
+# APRÈS la readiness (cible tmpfs $XDG_RUNTIME_DIR/islansia-cava + lien
+# symbolique state→tmpfs, record pont.pid 0600, arrêt par stop avant
+# l'instance) — la mécanique tmpfs+symlink vit dans islansia.sh
+# (preparer_cible_cava), en un seul endroit. colors.json SORT toujours du
+# disque persistant (passe 23) : pleamar 0.4.31 ne propose AUCUN déplacement
+# du dossier files (files.rs:13-23) ; son watcher mtime (files.rs:166-186)
+# et files.read SUIVENT les liens symboliques, et write_atomic du pont reste
+# atomique de part et d'autre — mesuré par scripts/test_cava_tmpfs.sh.
+# L'île réelle en marche n'est jamais manipulée par ce script : son bac à
+# sable est le sien.
 
 # Confirme le vide (session sandboxée)
 "$ROOT/islansia.sh" inventory confirm-empty 2>/dev/null || true

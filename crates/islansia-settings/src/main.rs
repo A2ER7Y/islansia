@@ -1,9 +1,6 @@
 #![forbid(unsafe_code)]
 
-use iced::widget::{
-    button, checkbox, column, container, horizontal_rule, pick_list, row, scrollable, text,
-    text_input, Column,
-};
+use iced::widget::{column, container, row, scrollable, text, Column};
 use iced::{
     executor, subscription, window, Application, Command, Element, Event, Length, Settings,
     Subscription, Theme,
@@ -17,11 +14,24 @@ use islansia_core::geometry::{
     compute_placement, Alignment as IslandAlignment, AttachMode, Edge, OutputInfo, OutputPolicy,
     SafeArea,
 };
+use islansia_core::projection;
 use std::ffi::OsString;
 use std::future;
 use std::path::PathBuf;
 use std::process::Command as ProcessCommand;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+/// Voie sans interface (« --apply », « --print-path ») : chargée par le banc,
+/// elle passe par le même chargement→validation→sauvegarde→projection que le
+/// GUI. Aucune ligne du GUI n'en dépend.
+mod cli_apply;
+
+/// La palette et les styles « verre » (tokens Vitreus + stylesheets iced 0.7).
+mod ui_verre;
+
+/// La pilule vivante du verre : couches composées, aisée et débounce.
+mod verre_preview;
 
 const USAGE: &str =
     "usage : islansia-settings [--config FICHIER] [--page general|privacy|compositor|advanced|theme]";
@@ -35,6 +45,12 @@ static FENETRE_INITIALISEE: AtomicBool = AtomicBool::new(false);
 static CARTE_IMPOSEE_ICI: AtomicBool = AtomicBool::new(false);
 
 fn main() -> iced::Result {
+    // Voie CLI (avant tout le reste) : --apply / --print-path ne lancent pas
+    // de fenêtre. cli_apply::run rend None quand les arguments ne sont PAS de
+    // la voie CLI — le GUI démarre alors normalement.
+    if let Some(code) = cli_apply::run(std::env::args_os().skip(1)) {
+        std::process::exit(code);
+    }
     let flags = match Flags::parse(std::env::args_os().skip(1)) {
         Ok(flags) if flags.help => {
             println!("{USAGE}");
@@ -186,6 +202,26 @@ enum Message {
     HighContrast(bool),
     MinimumLuminanceChanged(String),
     MinimumContrastChanged(String),
+    // Panneau notifications (lot 3)
+    PanelVariantSelected(String),
+    PanelLensPathChanged(String),
+    // Verre, volume, luminosité (refonte Vitreus) : payload en pour cent
+    // 0..=100, stocké en fraction /100 — `None` tant que le curseur n'a pas
+    // été touché (réglage non géré, l'île garde le sien).
+    GlassMixChanged(u16),
+    AudioVolumeChanged(u16),
+    BrightnessLevelChanged(u16),
+    // Le battement du verre : aisée de la pilule, pulsation de la
+    // navigation et surveillance de la fenêtre de rétention (débounce).
+    // La subscription OUVERTE ne bat que tant que quelque chose doit vivre.
+    VerreTick,
+    // Application à chaud du verre — LE point de câblage central : la
+    // branche update appelle LE noyau partagé de l'agent-chaîne
+    // (`crates/islansia-settings/src/apply.rs`, re-exporté par
+    // `cli_apply::apply`) : `apply_keys` puis `projection_puis_ecriture`
+    // (validate → save_atomic → projection, la même chaîne que la voie CLI
+    // `--apply`). Un seul endroit, jamais une seconde copie du chemin.
+    ApplyAuto,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -262,6 +298,16 @@ fn output_options() -> Vec<Labeled<OutputPolicyChoice>> {
     ]
 }
 
+/// Les DEUX variantes du matériau du panneau notifications (lot 3) — une
+/// liste fermée alignée sur `PANEL_VARIANTS` (config.rs) : le pick_list ne
+/// peut pas produire une valeur que `validate()` refuserait.
+fn panel_variant_options() -> Vec<Labeled<String>> {
+    vec![
+        Labeled::new("a".to_owned(), "Variante A — verre sobre"),
+        Labeled::new("b".to_owned(), "Variante B — lentille"),
+    ]
+}
+
 fn find_labeled<T: Clone + PartialEq>(options: &[Labeled<T>], value: &T) -> Option<Labeled<T>> {
     options.iter().find(|item| &item.value == value).cloned()
 }
@@ -274,6 +320,16 @@ struct SettingsApp {
     page: Page,
     editable: bool,
     status: String,
+    /// Le mix de verre AFFICHÉ par la pilule : il tend vers la valeur de la
+    /// configuration (la vapeur), jamais un saut sec pendant le drag.
+    mix_vivant: verre_preview::TransRect,
+    /// La pulsation d'ouverture de page : l'onglet actif se dévoile en
+    /// mint (le plus proche d'une fondu d'ouverture que iced 0.7 offre
+    /// sans alpha sur les widgets).
+    pulsation_nav: verre_preview::TransRect,
+    /// La fenêtre de rétention de l'application à chaud (débounce 400 ms),
+    /// ré-armée à chaque mouvement de curseur.
+    minuteur: verre_preview::MinuteurDebounce,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -312,6 +368,9 @@ impl Application for SettingsApp {
                 "Nouvelle configuration : rien ne sera écrit avant Enregistrer.".to_owned(),
             )
         };
+        let mut pulsation_nav = verre_preview::TransRect::nouvelle(0.0);
+        pulsation_nav.repars(1.0, Instant::now());
+        let mix_initial = config.glass_mix.unwrap_or(0.5);
         (
             Self {
                 config,
@@ -321,6 +380,12 @@ impl Application for SettingsApp {
                 page: page.unwrap_or(Page::General),
                 editable,
                 status,
+                // La pilule démarre sur la valeur gérée (ou au milieu si le
+                // réglage n'est pas encore géré) : l'app ouvre SUR l'état
+                // du verre, puis la vapeur se stabilise en silence.
+                mix_vivant: verre_preview::TransRect::nouvelle(mix_initial),
+                pulsation_nav,
+                minuteur: verre_preview::MinuteurDebounce::default(),
             },
             Command::none(),
         )
@@ -337,7 +402,11 @@ impl Application for SettingsApp {
     fn update(&mut self, message: Self::Message) -> Command<Self::Message> {
         FENETRE_INITIALISEE.store(true, Ordering::SeqCst);
         match message {
-            Message::Navigate(page) => self.page = page,
+            Message::Navigate(page) => {
+                self.page = page;
+                // La pastille de la page nouvellement ouverte se dévoile.
+                self.pulsation_nav.repars(1.0, Instant::now());
+            }
             Message::IslandEnabled(value) => self.config.island.enabled = value,
             Message::ReducedMotion(value) => self.config.island.animation.reduced_motion = value,
             Message::SafeArea(value) => self.config.island.geometry.safe_area = value,
@@ -357,18 +426,9 @@ impl Application for SettingsApp {
             Message::LyricsEnabled(value) => self.config.media.lyrics_enabled = value,
             Message::ResetGeometry => self.config.reset_geometry(),
             Message::Save => {
-                if !self.editable {
-                    self.status =
-                        "Enregistrement refusé : la configuration existante est invalide."
-                            .to_owned();
-                } else if let Err(error) = self.config.validate() {
-                    self.status = format!("Configuration invalide : {error}");
-                } else {
-                    match self.config.save_atomic(&self.config_path) {
-                        Ok(()) => self.status = "Configuration enregistrée.".to_owned(),
-                        Err(error) => self.status = format!("Échec d’enregistrement : {error}"),
-                    }
-                }
+                self.enregistrer_et_projeter(
+                    "Configuration enregistrée, île mise à jour à chaud.".to_owned(),
+                );
             }
             Message::OpenNativeAuthority => {
                 let Some(authority) = native_authority(self.detection.compositor) else {
@@ -484,24 +544,130 @@ impl Application for SettingsApp {
             Message::MinimumContrastChanged(value) => {
                 parse_into(&value, &mut self.config.theme.minimum_contrast)
             }
+            // Panneau notifications (lot 3)
+            Message::PanelVariantSelected(value) => self.config.panel_variant = value,
+            Message::PanelLensPathChanged(value) => self.config.panel_lens_path = value,
+            // Verre, volume, luminosité : le curseur ne peut produire QUE
+            // 0..=100 % — la fraction stockée est donc bornée par
+            // construction (0.0..=1.0), sans clamp ni abaissement.
+            Message::GlassMixChanged(value) => {
+                let fraction = pourcent_vers_fraction(value);
+                self.config.glass_mix = Some(fraction);
+                // La pilule vit : la vapeur chasse la nouvelle cible, et
+                // chaque mouvement retarde la fenêtre d'application.
+                self.mix_vivant.nouvelle_cible(fraction, Instant::now());
+                self.armer_auto();
+            }
+            Message::AudioVolumeChanged(value) => {
+                self.config.audio_volume = Some(pourcent_vers_fraction(value));
+                self.armer_auto();
+            }
+            Message::BrightnessLevelChanged(value) => {
+                self.config.brightness_level = Some(pourcent_vers_fraction(value));
+                self.armer_auto();
+            }
+            Message::VerreTick => {
+                // Un pas de vapeur : les valeurs affichées tendent vers
+                // leurs cibles ; rien ne saute, rien ne dépasse.
+                let maintenant = Instant::now();
+                self.mix_vivant.anime(maintenant);
+                self.pulsation_nav.anime(maintenant);
+                if self.minuteur.expirer(maintenant) {
+                    // La fenêtre de rétention a tenu : l'application part
+                    // dans un message à part — le point de câblage reste
+                    // unique et lisible.
+                    return Command::perform(future::ready(()), |_| Message::ApplyAuto);
+                }
+            }
+            Message::ApplyAuto => {
+                // ── CÂBLAGE AGENT-CHAÎNE (l'unique point de bascule) ────────
+                // L'agent-chaîne a posé `apply.rs` (re-exporté par
+                // `cli_apply::apply`) : LE noyau partagé d'application des
+                // pivots verriers — le MÊME que la voie CLI `--apply`.
+                // Les curseurs ont déjà posé leurs fractions dans la
+                // configuration ; ici on les RE-PASSE par le noyau partagé
+                // (c'est lui qui garantit l'équivalence GUI/CLI), puis la
+                // chaîne commune validate → save_atomic → projection.
+                if !self.editable {
+                    // Configuration existante invalide : aucune écriture,
+                    // jamais — la valeur reste en mémoire, comme partout.
+                    return Command::none();
+                }
+                let mut cles: Vec<(cli_apply::apply::Cle, f64)> = Vec::new();
+                if let Some(mix) = self.config.glass_mix {
+                    cles.push((cli_apply::apply::Cle::GlassMix, mix));
+                }
+                if let Some(volume) = self.config.audio_volume {
+                    cles.push((cli_apply::apply::Cle::AudioVolume, volume));
+                }
+                if let Some(luminosite) = self.config.brightness_level {
+                    cles.push((cli_apply::apply::Cle::BrightnessLevel, luminosite));
+                }
+                if cles.is_empty() {
+                    // Aucun réglage verrier touché : rien à appliquer.
+                    return Command::none();
+                }
+                let resultat = match cli_apply::apply::apply_keys(&mut self.config, &cles) {
+                    Ok(()) => {
+                        cli_apply::apply::projection_puis_ecriture(&self.config, &self.config_path)
+                    }
+                    Err(erreur) => Err(erreur),
+                };
+                self.status = match resultat {
+                    Ok(()) => "Verre appliqué à chaud : configuration enregistrée, île \
+                               mise à jour."
+                        .to_owned(),
+                    Err(erreur) => format!("Application à chaud échouée : {erreur}"),
+                };
+            }
         }
         Command::none()
     }
 
     fn subscription(&self) -> Subscription<Self::Message> {
-        subscription::events_with(|event, _| match event {
+        let evenements = subscription::events_with(|event, _| match event {
             Event::Window(window::Event::CloseRequested) => Some(Message::CloseRequested),
             _ => None,
-        })
+        });
+        // La vapeur ne bat que tant que quelque chose doit vivre : une
+        // aisée en cours, une pulsation ouverte ou une fenêtre de rétention
+        // armée. Au repos, PLUS AUCUN tick — l'app dort, silencieuse.
+        if !verre_preview::occupe(&self.mix_vivant, &self.pulsation_nav, &self.minuteur) {
+            return evenements;
+        }
+        subscription::Subscription::batch(vec![
+            evenements,
+            iced::time::every(verre_preview::PAS_TICK).map(|_| Message::VerreTick),
+        ])
     }
 
     fn view(&self) -> Element<'_, Self::Message> {
         let navigation = row![
-            nav_button("Général", Page::General, self.page),
-            nav_button("Confidentialité", Page::Privacy, self.page),
-            nav_button("Compositeur", Page::Compositor, self.page),
-            nav_button("Avancé", Page::Advanced, self.page),
-            nav_button("Thème", Page::Theme, self.page),
+            nav_button(
+                "Général",
+                Page::General,
+                self.page,
+                self.pulsation_nav.affiche
+            ),
+            nav_button(
+                "Confidentialité",
+                Page::Privacy,
+                self.page,
+                self.pulsation_nav.affiche
+            ),
+            nav_button(
+                "Compositeur",
+                Page::Compositor,
+                self.page,
+                self.pulsation_nav.affiche
+            ),
+            nav_button(
+                "Avancé",
+                Page::Advanced,
+                self.page,
+                self.pulsation_nav.affiche
+            ),
+            nav_button("Thème", Page::Theme, self.page, self.pulsation_nav.affiche),
         ]
         .spacing(8);
         let content = match self.page {
@@ -514,18 +680,31 @@ impl Application for SettingsApp {
         let validation = self.config.validate();
         let save_enabled = self.editable && validation.is_ok();
         let save = if save_enabled {
-            button(text("Enregistrer")).on_press(Message::Save)
+            ui_verre::bouton_verre(text("Enregistrer"), Some(Message::Save))
         } else {
-            button(text("Enregistrement bloqué"))
+            ui_verre::bouton_verre(text("Enregistrement bloqué"), None)
         };
-        let error_text = match validation {
+        let error_text = match &validation {
             Ok(()) => text(""),
-            Err(error) => text(format!("Erreur : {error}")),
+            Err(error) => ui_verre::alerte(format!("Erreur : {error}")),
         };
-        let layout = column![
+        // L'en-tête porte la signature du verre : le titre en une seule
+        // masse (police par défaut — Space Grotesk n'est PAS embarquée et
+        // ne doit JAMAIS devenir une dépendance de rendu) et le filet
+        // d'accent mint, la remaque visuelle de Vitreus.
+        let entête = column![
             text("Islansia").size(32),
             navigation,
-            scrollable(content).height(Length::Fill),
+            ui_verre::filet_accent::<Message>(2),
+        ]
+        .spacing(12);
+        let layout = column![
+            entête,
+            scrollable(content)
+                .height(Length::Fill)
+                .style(iced::theme::Scrollable::Custom(Box::new(
+                    ui_verre::DefilementVerre,
+                ))),
             error_text,
             text(&self.status),
             save,
@@ -541,88 +720,140 @@ impl Application for SettingsApp {
 }
 
 impl SettingsApp {
+    /// (Re)arme la fenêtre de rétention de l'application à chaud : une
+    /// configuration existante invalide n'écrit RIEN, jamais — le débounce
+    /// ne s'arme même pas.
+    fn armer_auto(&mut self) {
+        if self.editable {
+            self.minuteur
+                .armee(Instant::now(), verre_preview::FENETRE_APPLY);
+        }
+    }
+
+    /// Enregistre la configuration PUIS la projette vers l'île — LE chemin
+    /// partagé du bouton Enregistrer ET de l'application à chaud du verre
+    /// (débounce) : une seule source de vérité pour valider, écrire et
+    /// projeter ; seul le libellé de succès change. La séquence est
+    /// exactement celle de `Message::Save` depuis la passe 21.
+    fn enregistrer_et_projeter(&mut self, libelle_succes: String) {
+        if !self.editable {
+            self.status =
+                "Enregistrement refusé : la configuration existante est invalide.".to_owned();
+        } else if let Err(error) = self.config.validate() {
+            self.status = format!("Configuration invalide : {error}");
+        } else {
+            match self.config.save_atomic(&self.config_path) {
+                Ok(()) => {
+                    // Projection vers le dossier files de l'île (passe 21) :
+                    // le service `files` de pleamar est confiné au dossier de
+                    // la scène, la scène ne peut donc pas lire ce config.json.
+                    // Sans projection (échec d'accès disque), l'île garde ses
+                    // défauts déclarés — l'enregistrement lui-même reste bon.
+                    self.status = match projection::write_island_projection(&self.config) {
+                        Ok(_) => libelle_succes,
+                        Err(error) => format!(
+                            "Configuration enregistrée, projection vers l'île échouée : {error}"
+                        ),
+                    };
+                }
+                Err(error) => self.status = format!("Échec d’enregistrement : {error}"),
+            }
+        }
+    }
+
     fn general_view(&self) -> Column<'_, Message> {
-        let bands = row![text("Bandes du spectre")].spacing(8);
+        let bands = row![ui_verre::legende("Bandes du spectre")].spacing(8);
         let bands = [4, 8, 16].into_iter().fold(bands, |row, count| {
-            row.push(button(text(count.to_string())).on_press(Message::SpectrumBands(count)))
+            row.push(ui_verre::bouton_verre(
+                text(count.to_string()).width(Length::Units(32)),
+                Some(Message::SpectrumBands(count)),
+            ))
         });
-        column![
-            text("Île et dock").size(24),
-            checkbox(
-                "Activer l’île",
-                self.config.island.enabled,
-                Message::IslandEnabled,
-            ),
-            checkbox(
-                "Réduire les animations",
-                self.config.island.animation.reduced_motion,
-                Message::ReducedMotion,
-            ),
-            checkbox(
-                "Respecter la safe-area",
-                self.config.island.geometry.safe_area,
-                Message::SafeArea,
-            ),
-            checkbox(
-                "Activer le spectre",
-                self.config.island.spectrum.enabled,
-                Message::SpectrumEnabled,
-            ),
-            bands,
-            checkbox(
-                "Activer le dock",
-                self.config.dock.enabled,
-                Message::DockEnabled,
-            ),
-            checkbox(
-                "Activer les données média",
-                self.config.media.enabled,
-                Message::MediaEnabled,
-            ),
-            checkbox(
-                "Activer les paroles",
-                self.config.media.lyrics_enabled,
-                Message::LyricsEnabled,
-            ),
-        ]
+        column![ui_verre::carte(
+            column![
+                ui_verre::titre("Île et dock").size(24),
+                ui_verre::case_verre(
+                    "Activer l’île",
+                    self.config.island.enabled,
+                    Message::IslandEnabled,
+                ),
+                ui_verre::case_verre(
+                    "Réduire les animations",
+                    self.config.island.animation.reduced_motion,
+                    Message::ReducedMotion,
+                ),
+                ui_verre::case_verre(
+                    "Respecter la safe-area",
+                    self.config.island.geometry.safe_area,
+                    Message::SafeArea,
+                ),
+                ui_verre::case_verre(
+                    "Activer le spectre",
+                    self.config.island.spectrum.enabled,
+                    Message::SpectrumEnabled,
+                ),
+                Element::from(bands),
+                ui_verre::case_verre(
+                    "Activer le dock",
+                    self.config.dock.enabled,
+                    Message::DockEnabled,
+                ),
+                ui_verre::case_verre(
+                    "Activer les données média",
+                    self.config.media.enabled,
+                    Message::MediaEnabled,
+                ),
+                ui_verre::case_verre(
+                    "Activer les paroles",
+                    self.config.media.lyrics_enabled,
+                    Message::LyricsEnabled,
+                ),
+            ]
+            .spacing(12)
+            .into()
+        )]
         .spacing(12)
     }
 
     fn privacy_view(&self) -> Column<'_, Message> {
-        column![
-            text("Confidentialité").size(24),
-            checkbox(
-                "Historique du presse-papiers (désactivé par défaut)",
-                self.config.privacy.clipboard_history,
-                Message::ClipboardHistory,
-            ),
-            checkbox(
-                "Purger le presse-papiers au verrouillage",
-                self.config.privacy.clear_clipboard_on_lock,
-                Message::ClearClipboardOnLock,
-            ),
-            checkbox(
-                "Masquer les médias au verrouillage",
-                self.config.privacy.mask_media_on_lock,
-                Message::MaskMediaOnLock,
-            ),
-            checkbox(
-                "Masquer les paroles au verrouillage",
-                self.config.privacy.mask_lyrics_on_lock,
-                Message::MaskLyricsOnLock,
-            ),
-            checkbox(
-                "Masquer les notifications au verrouillage",
-                self.config.privacy.mask_notifications_on_lock,
-                Message::MaskNotificationsOnLock,
-            ),
-        ]
+        column![ui_verre::carte(
+            column![
+                ui_verre::titre("Confidentialité").size(24),
+                ui_verre::case_verre(
+                    "Historique du presse-papiers (désactivé par défaut)",
+                    self.config.privacy.clipboard_history,
+                    Message::ClipboardHistory,
+                ),
+                ui_verre::case_verre(
+                    "Purger le presse-papiers au verrouillage",
+                    self.config.privacy.clear_clipboard_on_lock,
+                    Message::ClearClipboardOnLock,
+                ),
+                ui_verre::case_verre(
+                    "Masquer les médias au verrouillage",
+                    self.config.privacy.mask_media_on_lock,
+                    Message::MaskMediaOnLock,
+                ),
+                ui_verre::case_verre(
+                    "Masquer les paroles au verrouillage",
+                    self.config.privacy.mask_lyrics_on_lock,
+                    Message::MaskLyricsOnLock,
+                ),
+                ui_verre::case_verre(
+                    "Masquer les notifications au verrouillage",
+                    self.config.privacy.mask_notifications_on_lock,
+                    Message::MaskNotificationsOnLock,
+                ),
+            ]
+            .spacing(12)
+            .into()
+        )]
         .spacing(12)
     }
 
     fn compositor_view(&self) -> Column<'_, Message> {
         let mut capabilities = column![
-            text("Compositeur et capacités").size(24),
+            ui_verre::titre("Compositeur et capacités").size(24),
             text(format!(
                 "Cible détectée : {} — état du support : {:?}",
                 self.detection.compositor.as_str(),
@@ -643,14 +874,18 @@ impl SettingsApp {
         } else {
             "Sonder l’état natif"
         };
-        capabilities = capabilities.push(button(text(probe_label)).on_press(Message::ProbeNative));
+        capabilities = capabilities.push(ui_verre::bouton_verre(
+            text(probe_label),
+            Some(Message::ProbeNative),
+        ));
 
         if let Some(error) = &self.native.error {
-            capabilities = capabilities.push(text(format!("Erreur de sonde : {error}")));
+            capabilities =
+                capabilities.push(ui_verre::alerte(format!("Erreur de sonde : {error}")));
         }
 
         if !self.native.workspaces.is_empty() {
-            capabilities = capabilities.push(text("Workspaces détectés :").size(20));
+            capabilities = capabilities.push(ui_verre::titre("Workspaces détectés :").size(20));
             let can_focus = self.detection.capabilities.state(Capability::Workspaces)
                 == islansia_core::capability::CapabilityState::Available;
             for workspace in &self.native.workspaces {
@@ -664,11 +899,13 @@ impl SettingsApp {
                         .map(|output| format!(" ({output})"))
                         .unwrap_or_default()
                 );
-                let button = button(text(label));
                 capabilities = capabilities.push(if can_focus {
-                    button.on_press(Message::FocusWorkspace(workspace.id.clone()))
+                    ui_verre::bouton_verre(
+                        text(label),
+                        Some(Message::FocusWorkspace(workspace.id.clone())),
+                    )
                 } else {
-                    button
+                    ui_verre::bouton_verre(text(label), None)
                 });
             }
         }
@@ -678,7 +915,7 @@ impl SettingsApp {
                 capabilities = capabilities.push(text(format!("Version rapportée : {version}")));
             }
             if !snapshot.native_surfaces.is_empty() {
-                capabilities = capabilities.push(text("Surfaces natives :").size(20));
+                capabilities = capabilities.push(ui_verre::titre("Surfaces natives :").size(20));
                 for surface in &snapshot.native_surfaces {
                     capabilities = capabilities.push(text(format!(
                         "{} — visible : {}",
@@ -689,114 +926,225 @@ impl SettingsApp {
         }
 
         if let Some(authority) = native_authority(self.detection.compositor) {
-            capabilities = capabilities
-                .push(button(text(authority.label)).on_press(Message::OpenNativeAuthority));
+            capabilities = capabilities.push(ui_verre::bouton_verre(
+                text(authority.label),
+                Some(Message::OpenNativeAuthority),
+            ));
         }
-        capabilities
+        column![ui_verre::carte(capabilities.into())].spacing(12)
     }
 
     fn advanced_view(&self) -> Column<'_, Message> {
         let geometry = &self.config.island.geometry;
         column![
-            text("Avancé et secours").size(24),
-            text("Les plugins et mods installés restent régis par leurs manifestes et leur activation explicite."),
-            text("Aucune mise à jour automatique, restauration système ou écriture de configuration native n’est déclenchée ici."),
-            horizontal_rule(1),
-            text("Placement").size(20),
-            row![text("Mode d’ancrage"), pick_list(
-                attach_options(),
-                find_labeled(&attach_options(), &self.config.island.attach),
-                |choice| Message::AttachSelected(choice.value),
-            )]
-            .spacing(12),
-            row![text("Bord"), pick_list(
-                edge_options(),
-                find_labeled(&edge_options(), &self.config.island.edge),
-                |choice| Message::EdgeSelected(choice.value),
-            )]
-            .spacing(12),
-            row![text("Alignement"), pick_list(
-                alignment_options(),
-                find_labeled(&alignment_options(), &self.config.island.alignment),
-                |choice| Message::AlignmentSelected(choice.value),
-            )]
-            .spacing(12),
-            row![text("Sorties"), pick_list(
-                output_options(),
-                OutputPolicyChoice::from_policy(&self.config.island.outputs)
-                    .and_then(|choice| find_labeled(&output_options(), &choice)),
-                |choice| Message::OutputPolicySelected(choice.value),
-            )]
-            .spacing(12),
-            horizontal_rule(1),
-            text("Géométrie").size(20),
-            numeric_row("Marge bord", geometry.margin_edge_pct, Message::MarginEdgeChanged),
-            numeric_row("Marge latérale", geometry.margin_lateral_pct, Message::MarginLateralChanged),
-            numeric_row("Décalage X", geometry.offset_x_pct, Message::OffsetXChanged),
-            numeric_row("Décalage Y", geometry.offset_y_pct, Message::OffsetYChanged),
-            numeric_row("Largeur compacte", geometry.compact_width_pct, Message::CompactWidthChanged),
-            numeric_row("Largeur min", geometry.min_width_pct, Message::MinWidthChanged),
-            numeric_row("Largeur max", geometry.max_width_pct, Message::MaxWidthChanged),
-            numeric_row("Hauteur compacte", geometry.compact_height_pct, Message::CompactHeightChanged),
-            numeric_row("Hauteur étendue", geometry.expanded_height_pct, Message::ExpandedHeightChanged),
-            numeric_row("Rayon", geometry.radius_px, Message::RadiusChanged),
-            numeric_row("Bordure", geometry.border_px, Message::BorderChanged),
-            numeric_row("Espacement", geometry.padding_px, Message::PaddingChanged),
-            numeric_row_u32("Zone exclusive", geometry.exclusive_zone, Message::ExclusiveZoneChanged),
-            horizontal_rule(1),
-            text("Opacité").size(20),
-            numeric_row("Repos", self.config.island.opacity.resting, Message::OpacityRestingChanged),
-            numeric_row("Actif", self.config.island.opacity.active, Message::OpacityActiveChanged),
-            horizontal_rule(1),
-            text("Animation").size(20),
-            checkbox(
-                "Activer les animations",
-                self.config.island.animation.enabled,
-                Message::AnimationEnabled,
+            ui_verre::carte(
+                column![
+                    ui_verre::titre("Placement").size(20),
+                    row![text("Mode d’ancrage"), ui_verre::liste_verre(
+                        attach_options(),
+                        find_labeled(&attach_options(), &self.config.island.attach),
+                        |choice| Message::AttachSelected(choice.value),
+                    )]
+                    .spacing(12),
+                    row![text("Bord"), ui_verre::liste_verre(
+                        edge_options(),
+                        find_labeled(&edge_options(), &self.config.island.edge),
+                        |choice| Message::EdgeSelected(choice.value),
+                    )]
+                    .spacing(12),
+                    row![text("Alignement"), ui_verre::liste_verre(
+                        alignment_options(),
+                        find_labeled(&alignment_options(), &self.config.island.alignment),
+                        |choice| Message::AlignmentSelected(choice.value),
+                    )]
+                    .spacing(12),
+                    row![text("Sorties"), ui_verre::liste_verre(
+                        output_options(),
+                        OutputPolicyChoice::from_policy(&self.config.island.outputs)
+                            .and_then(|choice| find_labeled(&output_options(), &choice)),
+                        |choice| Message::OutputPolicySelected(choice.value),
+                    )]
+                    .spacing(12),
+                ]
+                .spacing(12)
+                .into()
             ),
-            numeric_row("Échelle de durée", self.config.island.animation.duration_scale, Message::DurationScaleChanged),
-            numeric_row_u32("Stagger (ms)", self.config.island.animation.stagger_ms, Message::StaggerMsChanged),
-            horizontal_rule(1),
-            text("Aperçu").size(20),
-            text(preview_text(&self.config)),
-            horizontal_rule(1),
-            button(text("Réinitialiser uniquement la géométrie"))
-                .on_press(Message::ResetGeometry),
+            ui_verre::carte(
+                column![
+                    ui_verre::titre("Géométrie").size(20),
+                    numeric_row("Marge bord", geometry.margin_edge_pct, Message::MarginEdgeChanged),
+                    numeric_row("Marge latérale", geometry.margin_lateral_pct, Message::MarginLateralChanged),
+                    numeric_row("Décalage X", geometry.offset_x_pct, Message::OffsetXChanged),
+                    numeric_row("Décalage Y", geometry.offset_y_pct, Message::OffsetYChanged),
+                    numeric_row("Largeur compacte", geometry.compact_width_pct, Message::CompactWidthChanged),
+                    numeric_row("Largeur min", geometry.min_width_pct, Message::MinWidthChanged),
+                    numeric_row("Largeur max", geometry.max_width_pct, Message::MaxWidthChanged),
+                    numeric_row("Hauteur compacte", geometry.compact_height_pct, Message::CompactHeightChanged),
+                    numeric_row("Hauteur étendue", geometry.expanded_height_pct, Message::ExpandedHeightChanged),
+                    numeric_row("Rayon", geometry.radius_px, Message::RadiusChanged),
+                    numeric_row("Bordure", geometry.border_px, Message::BorderChanged),
+                    numeric_row("Espacement", geometry.padding_px, Message::PaddingChanged),
+                    numeric_row_u32("Zone exclusive", geometry.exclusive_zone, Message::ExclusiveZoneChanged),
+                ]
+                .spacing(12)
+                .into()
+            ),
+            ui_verre::carte(
+                column![
+                    ui_verre::titre("Opacité").size(20),
+                    numeric_row("Repos", self.config.island.opacity.resting, Message::OpacityRestingChanged),
+                    numeric_row("Actif", self.config.island.opacity.active, Message::OpacityActiveChanged),
+                    ui_verre::filet::<Message>(1),
+                    ui_verre::titre("Animation").size(20),
+                    ui_verre::case_verre(
+                        "Activer les animations",
+                        self.config.island.animation.enabled,
+                        Message::AnimationEnabled,
+                    ),
+                    numeric_row("Échelle de durée", self.config.island.animation.duration_scale, Message::DurationScaleChanged),
+                    numeric_row_u32("Stagger (ms)", self.config.island.animation.stagger_ms, Message::StaggerMsChanged),
+                ]
+                .spacing(12)
+                .into()
+            ),
+            ui_verre::carte(
+                column![
+                    ui_verre::titre("Avancé et secours").size(24),
+                    ui_verre::legende(
+                        "Les plugins et mods installés restent régis par leurs manifestes et leur activation explicite.",
+                    ),
+                    ui_verre::legende(
+                        "Aucune mise à jour automatique, restauration système ou écriture de configuration native n’est déclenchée ici.",
+                    ),
+                    ui_verre::filet::<Message>(1),
+                    ui_verre::titre("Aperçu").size(20),
+                    text(preview_text(&self.config)),
+                    ui_verre::bouton_verre(
+                        text("Réinitialiser uniquement la géométrie"),
+                        Some(Message::ResetGeometry),
+                    ),
+                ]
+                .spacing(12)
+                .into()
+            ),
         ]
         .spacing(12)
     }
 
     fn theme_view(&self) -> Column<'_, Message> {
         column![
-            text("Thème").size(24),
-            text("Choix du thème actif, contrastes et accessibilité."),
-            row![
-                text("Thème actif"),
-                text_input(
-                    "nom du thème",
-                    &self.config.theme.active,
-                    Message::ThemeActiveChanged
-                )
-                .width(Length::Fill),
-            ]
-            .spacing(12),
-            checkbox(
-                "Haut contraste",
-                self.config.theme.high_contrast,
-                Message::HighContrast,
+            self.carte_verre(),
+            ui_verre::carte(
+                column![
+                    ui_verre::titre("Thème").size(24),
+                    text("Choix du thème actif, contrastes et accessibilité."),
+                    row![
+                        text("Thème actif"),
+                        ui_verre::saisie_verre(
+                            "nom du thème",
+                            &self.config.theme.active,
+                            Length::Fill,
+                            Message::ThemeActiveChanged,
+                        ),
+                    ]
+                    .spacing(12),
+                    ui_verre::case_verre(
+                        "Haut contraste",
+                        self.config.theme.high_contrast,
+                        Message::HighContrast,
+                    ),
+                    numeric_row(
+                        "Luminance minimale",
+                        self.config.theme.minimum_luminance,
+                        Message::MinimumLuminanceChanged,
+                    ),
+                    numeric_row(
+                        "Contraste minimal",
+                        self.config.theme.minimum_contrast,
+                        Message::MinimumContrastChanged,
+                    ),
+                ]
+                .spacing(12)
+                .into()
             ),
-            numeric_row(
-                "Luminance minimale",
-                self.config.theme.minimum_luminance,
-                Message::MinimumLuminanceChanged
-            ),
-            numeric_row(
-                "Contraste minimal",
-                self.config.theme.minimum_contrast,
-                Message::MinimumContrastChanged
+            ui_verre::carte(
+                column![
+                    ui_verre::titre("Panneau notifications").size(20),
+                    text(
+                        "Matériau du panneau : la variante B plie le verre avec une image de lentille."
+                    ),
+                    row![
+                        text("Matériau"),
+                        ui_verre::liste_verre(
+                            panel_variant_options(),
+                            find_labeled(&panel_variant_options(), &self.config.panel_variant),
+                            |choice| Message::PanelVariantSelected(choice.value),
+                        )
+                    ]
+                    .spacing(12),
+                    row![
+                        text("Chemin de lentille"),
+                        ui_verre::saisie_verre(
+                            "chemin d'image (vide = pas de lentille)",
+                            &self.config.panel_lens_path,
+                            Length::Fill,
+                            Message::PanelLensPathChanged,
+                        ),
+                    ]
+                    .spacing(12),
+                ]
+                .spacing(12)
+                .into()
             ),
         ]
         .spacing(12)
+    }
+
+    /// La CARTE DU VERRE — placée EN TÊTE de la page Thème : l'aperçu
+    /// vivant d'abord, puis les trois curseurs qui font vivre l'app.
+    fn carte_verre(&self) -> Element<'_, Message> {
+        let mix_affiche = self.mix_vivant.affiche;
+        let aperçu = column![
+            ui_verre::pilule::<Message>(mix_affiche),
+            row![
+                ui_verre::legende("Liquide").width(Length::Fill),
+                ui_verre::accent(format!("{:.0} %", (mix_affiche * 100.0).round()))
+                    .width(Length::Fill)
+                    .horizontal_alignment(iced::alignment::Horizontal::Center),
+                ui_verre::legende("Dépoli")
+                    .width(Length::Fill)
+                    .horizontal_alignment(iced::alignment::Horizontal::Right),
+            ]
+            .spacing(8),
+        ]
+        .spacing(6);
+        ui_verre::carte(
+            column![
+                ui_verre::titre("Verre").size(20),
+                Element::from(aperçu),
+                slider_row(
+                    "Mix du verre (%)",
+                    self.config.glass_mix,
+                    Message::GlassMixChanged,
+                ),
+                slider_row(
+                    "Volume (%)",
+                    self.config.audio_volume,
+                    Message::AudioVolumeChanged,
+                ),
+                slider_row(
+                    "Luminosité (%)",
+                    self.config.brightness_level,
+                    Message::BrightnessLevelChanged,
+                ),
+                ui_verre::legende(
+                    "Réglages optionnels (0..100 %) : tant que le curseur n'a pas été touché, la valeur n'est pas gérée et l'île garde la sienne. Enregistrer projette la valeur vers l'île à chaud.",
+                ),
+            ]
+            .spacing(12)
+            .into(),
+        )
+        .into()
     }
 }
 
@@ -807,7 +1155,7 @@ fn numeric_row(
 ) -> iced::widget::Row<'static, Message> {
     row![
         text(label).width(Length::Units(160)),
-        text_input("0.0", &format_numeric(value), on_change).width(Length::Fill),
+        ui_verre::saisie_verre("0.0", &format_numeric(value), Length::Fill, on_change),
     ]
     .spacing(12)
 }
@@ -819,7 +1167,7 @@ fn numeric_row_u32(
 ) -> iced::widget::Row<'static, Message> {
     row![
         text(label).width(Length::Units(160)),
-        text_input("0", &value.to_string(), on_change).width(Length::Fill),
+        ui_verre::saisie_verre("0", &value.to_string(), Length::Fill, on_change),
     ]
     .spacing(12)
 }
@@ -836,6 +1184,41 @@ fn parse_into(value: &str, target: &mut f64) {
     if let Ok(parsed) = value.parse::<f64>() {
         *target = parsed;
     }
+}
+
+/// Ligne de curseur du verre (refonte Vitreus) — même gabarit que
+/// [`numeric_row`] : libellé à largeur fixe, contrôle remplissant la ligne.
+/// Le payload est le POUR CENT 0..=100 (unité utilisateur), converti en
+/// fraction à la réception ([`pourcent_vers_fraction`]). Chaque moulinet
+/// ré-arme lui-même la fenêtre d'application à chaud (lever de sourcis :
+/// le débounce VIT dans la branche des messages, pas ici).
+fn slider_row(
+    label: &str,
+    value: Option<f64>,
+    on_change: impl Fn(u16) -> Message + 'static,
+) -> iced::widget::Row<'static, Message> {
+    row![
+        ui_verre::legende(label).width(Length::Units(160)),
+        ui_verre::curseur_verre(0..=100, pourcent_affiche(value), on_change),
+    ]
+    .spacing(12)
+}
+
+/// Pour cent affiché par le curseur du verre : la fraction de la
+/// configuration (0..1) ramène à 0..=100, arrondie au point le plus proche.
+/// `None` = réglage non géré : le curseur se pose au milieu (50) et NE
+/// écrit une valeur QUE si l'utilisateur le déplace.
+fn pourcent_affiche(value: Option<f64>) -> u16 {
+    value
+        .map(|fraction| (fraction * 100.0).round() as u16)
+        .unwrap_or(50)
+}
+
+/// Écriture du curseur : pour cent → fraction, exactement /100 (0..=100 →
+/// 0.0..=1.0, borné par construction — aucune valeur hors bornes ne peut
+/// sortir d'un curseur 0..=100).
+fn pourcent_vers_fraction(pourcent: u16) -> f64 {
+    f64::from(pourcent) / 100.0
 }
 
 /// Autorité de réglages native par compositeur (§15.10 : un lien vers
@@ -929,13 +1312,22 @@ fn preview_text(config: &IslansiaConfig) -> String {
     }
 }
 
-fn nav_button(label: &str, page: Page, current: Page) -> iced::widget::Button<'_, Message> {
-    let button = button(text(label));
-    if page == current {
-        button
-    } else {
-        button.on_press(Message::Navigate(page))
-    }
+/// L'onglet de navigation : la page courante est une pastille mint qui se
+/// dévoile (pulsation portée par [`verre_preview::TransRect`]), les autres
+/// ouvrent leur page, texte secondaire jusqu'au survol.
+fn nav_button(
+    label: &str,
+    page: Page,
+    current: Page,
+    intensite: f64,
+) -> iced::widget::Button<'_, Message> {
+    let actif = page == current;
+    ui_verre::bouton_nav(
+        label,
+        actif,
+        intensite,
+        (!actif).then_some(Message::Navigate(page)),
+    )
 }
 
 fn default_config_path() -> PathBuf {
@@ -948,7 +1340,12 @@ fn default_config_path() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{choisir_la_carte_du_compositeur, preview_text, Flags, Page, CARTE_DU_COMPOSITEUR};
+    use super::{
+        choisir_la_carte_du_compositeur, pourcent_affiche, pourcent_vers_fraction, preview_text,
+        Flags, Message, NativeState, Page, SettingsApp, CARTE_DU_COMPOSITEUR,
+    };
+    use crate::verre_preview;
+    use iced::Application as _;
     use islansia_core::config::IslansiaConfig;
     use islansia_core::geometry::{AttachMode, Edge};
     use std::ffi::OsString;
@@ -1138,5 +1535,125 @@ mod tests {
         assert!(etat.snapshot.is_some());
         assert!(etat.error.is_none());
         assert!(etat.workspaces.is_empty());
+    }
+
+    // — Verre, volume, luminosité (refonte Vitreus) : conversions pour cent
+    // ↔ fraction du curseur, aucune perte au aller-retour.
+    #[test]
+    fn curseurs_verre_conversions_exactes() {
+        assert_eq!(pourcent_vers_fraction(0), 0.0);
+        assert_eq!(pourcent_vers_fraction(100), 1.0);
+        assert_eq!(pourcent_vers_fraction(37), 0.37);
+        assert_eq!(pourcent_affiche(Some(0.37)), 37);
+        assert_eq!(pourcent_affiche(Some(0.0)), 0);
+        assert_eq!(pourcent_affiche(Some(1.0)), 100);
+        // Non géré : curseur au milieu, AUCUNE écriture produite tant que
+        // l'utilisateur ne déplace pas le curseur.
+        assert_eq!(pourcent_affiche(None), 50);
+        // Aller-retour exact sur tous les crans utiles du curseur.
+        for pourcent in [0u16, 1, 25, 50, 75, 99, 100] {
+            assert_eq!(
+                pourcent_affiche(Some(pourcent_vers_fraction(pourcent))),
+                pourcent,
+                "{pourcent} %"
+            );
+        }
+    }
+
+    #[test]
+    fn config_verre_chargee_et_projetee_bout_en_bout() {
+        use islansia_core::projection;
+        let config = IslansiaConfig {
+            glass_mix: Some(0.37),
+            audio_volume: Some(1.0),
+            ..IslansiaConfig::default()
+        };
+        // Réglage touché seul : la projection porte les deux, pas le troisième.
+        let projecee = projection::island_projection(&config);
+        assert_eq!(projecee["glass_mix"], 0.37);
+        assert_eq!(projecee["audio_volume"], 1.0);
+        assert!(projecee.get("brightness_level").is_none());
+        config.validate().unwrap();
+    }
+
+    // — Application à chaud du verre : UN débounce partagé, armé par les
+    // trois curseurs, ré-armé à chaque mouvement, exécuté par VerreTick au
+    // terme de la fenêtre. Aucun test n'écrit sur disque : l'arme, la
+    // vapeur et la garde hors-écriture sont les seuls états vérifiés ici.
+    fn app_de_test() -> SettingsApp {
+        SettingsApp {
+            config: IslansiaConfig::default(),
+            config_path: PathBuf::from("/tmp/islansia-settings-essai-inexistant.json"),
+            detection: islansia_core::detection::DetectionReport::detect(),
+            native: NativeState::default(),
+            page: Page::Theme,
+            editable: true,
+            status: String::new(),
+            mix_vivant: verre_preview::TransRect::nouvelle(0.5),
+            pulsation_nav: verre_preview::TransRect::nouvelle(1.0),
+            minuteur: verre_preview::MinuteurDebounce::default(),
+        }
+    }
+
+    #[test]
+    fn edition_de_curseur_arment_le_meme_debounce_partage() {
+        use std::time::Duration;
+        let mut app = app_de_test();
+        app.update(Message::GlassMixChanged(37));
+        assert_eq!(app.config.glass_mix, Some(0.37));
+        assert!(app.minuteur.est_arme(), "changement de mix : débounce armé");
+        assert!(
+            !app.mix_vivant.est_etablie(),
+            "la pilule vit derrière le curseur"
+        );
+        // La fenêtre vient d'être armée : rien n'a filé.
+        assert!(!app.minuteur.expirer(std::time::Instant::now()));
+        // Volume : la MÊME arme, la fenêtre glisse.
+        app.update(Message::AudioVolumeChanged(10));
+        assert_eq!(app.config.audio_volume, Some(0.1));
+        assert!(app.minuteur.est_arme());
+        // Réelle attente de la fenêtre (400 ms) puis un tick de verre : la
+        // vapeur a avancé et l'arme se consomme EXACTEMENT une fois.
+        std::thread::sleep(verre_preview::FENETRE_APPLY + Duration::from_millis(15));
+        app.update(Message::VerreTick);
+        assert!(!app.minuteur.est_arme(), "l'arme filée est consommée");
+        app.update(Message::VerreTick);
+        assert!(!app.minuteur.est_arme(), "jamais deux fois");
+    }
+
+    #[test]
+    fn hors_ecriture_le_debounce_ne_s_arme_pas_et_l_application_ne_part_pas() {
+        let mut app = app_de_test();
+        app.editable = false;
+        app.update(Message::GlassMixChanged(37));
+        assert!(
+            !app.minuteur.est_arme(),
+            "configuration invalide : rien ne s'arme"
+        );
+        // La branche d'application reste un no-op sûr (aucun fichier touché).
+        app.update(Message::ApplyAuto);
+        assert_eq!(app.config.glass_mix, Some(0.37), "valeur gardée en mémoire");
+    }
+
+    #[test]
+    fn navigation_pousse_la_pulsation_de_la_pastille() {
+        let mut app = app_de_test();
+        app.pulsation_nav = verre_preview::TransRect::nouvelle(1.0);
+        app.update(Message::Navigate(Page::Privacy));
+        assert_eq!(app.page, Page::Privacy);
+        assert_eq!(app.pulsation_nav.affiche, 0.0, "l'onglet repart de zéro");
+        assert_eq!(app.pulsation_nav.cible, 1.0, "pour se dévoiler");
+    }
+
+    #[test]
+    fn application_auto_sans_reglage_touche_n_ecrit_rien() {
+        let mut app = app_de_test();
+        app.update(Message::ApplyAuto);
+        assert!(
+            !std::path::Path::new(&app.config_path).exists(),
+            "aucune écriture sans réglage verrier touché"
+        );
+        // Le statut reste sain, aucun échec fabriqué.
+        assert_eq!(app.status, "");
     }
 }

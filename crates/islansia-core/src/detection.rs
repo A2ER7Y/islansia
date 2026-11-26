@@ -76,8 +76,12 @@ impl DetectionReport {
         } else {
             CompositorKind::Unknown
         };
+        // implemented_unvalidated (passe 25) : les adaptateurs sont testés hors
+        // cible native ; aucune validation native datée ne porte ces revendications.
         let support = match compositor {
-            CompositorKind::Hyprland | CompositorKind::KdePlasma => SupportLevel::Specified,
+            CompositorKind::Hyprland | CompositorKind::KdePlasma => {
+                SupportLevel::ImplementedUnvalidated
+            }
             CompositorKind::Denial => SupportLevel::ExperimentalDegraded,
             CompositorKind::PleamarWm => SupportLevel::Experimental,
             CompositorKind::Unknown => SupportLevel::Unknown,

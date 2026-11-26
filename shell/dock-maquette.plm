@@ -1,6 +1,8 @@
 // Maquette — Dock en 5 sections (spec §7). Proposition, PAS une scène chargée :
 // islansia.sh ne lance que island.plm ; ce fichier n'existe que pour la
 // revue visuelle et le --check. Aucun état réel n'y est branché.
+// DOCK FONCTIONNEL INTERDIT avant capacité workspaces validée (porte release,
+// passe 25) — cette maquette ne préjuge rien.
 //
 // Contrat §7 (spec) : le dock n'affiche QUE les fenêtres GUI ouvertes
 // (visibles ou minimisées) ; fermée = disparaît immédiatement ; dock vide =

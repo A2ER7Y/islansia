@@ -1,0 +1,177 @@
+// ============================================================================
+// vitreus-glyphs.plm — icônes « crayon » de Vitreus d'Islansia (M16).
+//
+// Format : Vitreus `addons/news-weather/pencil-glyphs.plm` (dépôt natepayn3/
+// Vitreus commit ba3fcd6, MIT) — carré de 24 unités autour de (cx, cy), `z`
+// pixels par unité (une icône de 20 px → z = 20 / 24), couleur `c`, opacité
+// `o`, double trait à 30 % (le second passage, décalé d'un cheveu, vaut
+// `o * 0.3` en largeur `* 0.65`). `f` fait bouillir le trait (floor(time*8)) ;
+// règle Vitreus : une icône au repos reçoit f = 0.
+//
+// SOUS-ENSEMBLE adapté à l'île Islansia (17 glyphes, pas de copie aveugle —
+// matrice M16) : wifi, wifi_off, battery, bell, bell_dot, gear, play, pause,
+// prev, next, volume, volume_muted, brightness, phone, chevron_left,
+// chevron_right, close. Les primitifs GLn/GArc/GBox et GBattery/GBell/GPlay/
+// GPause/GSkip/GSpeaker/GSun/GClose sont repris de pencil-glyphs.plm ; wifi,
+// wifi_off, bell_dot, gear, phone et les chevrons sont tracés pour l'île
+// dans le même langage (traits + arcs, même double trait).
+//
+// Chaque partie est paramétrable au call site : (cx, cy, [params], z, c, o, f)
+// — taille via z, couleur via c. MIT : voir NOTICE-VITREUS-MIT.md.
+// ============================================================================
+
+library VitreusGlyphs {
+    // ── le crayon (pencil-glyphs.plm:11-16, repris verbatim) ──
+    // Un trait de (ax, ay) à (bx, by), en unités autour de (cx, cy). `s` est
+    // sa graine, pour que deux traits ne tremblent jamais ensemble.
+    component GLn(cx: number, cy: number, ax: number, ay: number, bx: number, by: number, s: number, z: number, c: color, o: number, f: number) {
+        let j = 0.35 * max(z, 0.6)
+        let wd = max(1.1, 1.7 * z)
+        line { from: cx + ax * z + j * sin(f * 61 + s * 50), cy + ay * z + j * sin(f * 67 + s * 30); to: cx + bx * z + j * sin(f * 53 + s * 70), cy + by * z + j * sin(f * 59 + s * 90); width: wd; color: c; opacity: o }
+        line { from: cx + ax * z + 1.6 * j + j * sin(f * 47 + s * 70), cy + ay * z - j + j * sin(f * 43 + s * 110); to: cx + bx * z + 0.9 * j + j * sin(f * 41 + s * 30), cy + by * z + 1.2 * j + j * sin(f * 37 + s * 50); width: wd * 0.65; color: c; opacity: o * 0.3 }
+    }
+    // Un arc de centre (ax, ay), rayon `r`, de l'angle a0 à a1 (degrés,
+    // 0 à droite, 90 en bas), en douze segments ; le passage faible un peu
+    // à l'intérieur (pencil-glyphs.plm:18-33, verbatim).
+    component GArc(cx: number, cy: number, ax: number, ay: number, r: number, a0: number, a1: number, s: number, z: number, c: color, o: number, f: number) {
+        let wd = max(1.1, 1.7 * z)
+        repeat k in 0..12 {
+            let p0 = a0 + (a1 - a0) * k / 12
+            let p1 = a0 + (a1 - a0) * (k + 1) / 12
+            let r0 = r * z * (1 + 0.05 * sin(f * 53 + k * 97 + s * 40))
+            let r1 = r * z * (1 + 0.05 * sin(f * 53 + (k + 1) * 97 + s * 40))
+            line { from: cx + ax * z + r0 * cos(p0), cy + ay * z + r0 * sin(p0); to: cx + ax * z + r1 * cos(p1), cy + ay * z + r1 * sin(p1); width: wd; color: c; opacity: o }
+        }
+        repeat k in 0..8 {
+            let q0 = a0 + 8 + (a1 - a0 - 16) * k / 8
+            let q1 = a0 + 8 + (a1 - a0 - 16) * (k + 1) / 8
+            let rr = r * z * 0.9
+            line { from: cx + ax * z + 0.5 * z + rr * cos(q0), cy + ay * z - 0.3 * z + rr * sin(q0); to: cx + ax * z + 0.5 * z + rr * cos(q1), cy + ay * z - 0.3 * z + rr * sin(q1); width: wd * 0.65; color: c; opacity: o * 0.3 }
+        }
+    }
+    // Le pourtour d'un box, coins de (x0, y0) à (x1, y1) en unités
+    // (pencil-glyphs.plm:35-40, verbatim).
+    component GBox(cx: number, cy: number, x0: number, y0: number, x1: number, y1: number, s: number, z: number, c: color, o: number, f: number) {
+        GLn(cx, cy, x0, y0, x1, y0, s, z, c, o, f)
+        GLn(cx, cy, x1, y0, x1, y1, s + 1, z, c, o, f)
+        GLn(cx, cy, x1, y1, x0, y1, s + 2, z, c, o, f)
+        GLn(cx, cy, x0, y1, x0, y0, s + 3, z, c, o, f)
+    }
+
+    // ── wifi : trois arcs en éventail vers le haut + point ──
+    component GWifi(cx: number, cy: number, z: number, c: color, o: number, f: number) {
+        GArc(cx, cy, 0, 5, 9, 225, 315, 501, z, c, o, f)
+        GArc(cx, cy, 0, 5, 5.5, 225, 315, 502, z, c, o, f)
+        GArc(cx, cy, 0, 5, 1.8, 0, 360, 503, z, c, o, f)
+    }
+    // wifi coupé : arcs estompés + barre oblique.
+    component GWifiOff(cx: number, cy: number, z: number, c: color, o: number, f: number) {
+        GArc(cx, cy, 0, 5, 9, 225, 315, 501, z, c, o * 0.3, f)
+        GArc(cx, cy, 0, 5, 5.5, 225, 315, 502, z, c, o * 0.3, f)
+        GArc(cx, cy, 0, 5, 1.8, 0, 360, 503, z, c, o * 0.3, f)
+        GLn(cx, cy, -9, -9, 9, 9, 504, z, c, o, f)
+    }
+    // ── batterie pencillée jusqu'à `lv` (0..1) — pencil-glyphs.plm:71-78 verbatim ──
+    component GBattery(cx: number, cy: number, lv: number, z: number, c: color, o: number, f: number) {
+        GBox(cx, cy, -10, -5, 8, 5, 511, z, c, o, f)
+        GLn(cx, cy, 10, -2, 10, 2, 515, z, c, o, f)
+        repeat i in 0..6 {
+            let x = -7.6 + i * 2.6
+            GLn(cx, cy, x + 0.6, -2.8, x - 0.6, 2.8, 516 + i, z, c, if(x < -9 + 17 * clamp(lv, 0, 1), o * 0.7, 0), f)
+        }
+    }
+    // ── cloche ; `off` à 1, barrée — pencil-glyphs.plm:190-197 verbatim ──
+    component GBell(cx: number, cy: number, off: number, z: number, c: color, o: number, f: number) {
+        GArc(cx, cy, 0, -2, 6, 180, 360, 521, z, c, o, f)
+        GLn(cx, cy, -6, -2, -7, 6, 522, z, c, o, f)
+        GLn(cx, cy, 6, -2, 7, 6, 523, z, c, o, f)
+        GLn(cx, cy, -9, 6, 9, 6, 524, z, c, o, f)
+        GLn(cx, cy, -2, 9, 2, 9, 525, z, c, o, f)
+        GLn(cx, cy, -9, -9, 9, 9, 526, z, c, o * off, f)
+    }
+    // cloche + point de notification en haut à droite.
+    component GBellDot(cx: number, cy: number, z: number, c: color, o: number, f: number) {
+        GBell(cx, cy, 0, z, c, o, f)
+        GArc(cx, cy, 8, -8, 2, 0, 360, 527, z, c, o, f)
+    }
+    // ── engrenage : anneau + huit dents ──
+    component GGear(cx: number, cy: number, z: number, c: color, o: number, f: number) {
+        GArc(cx, cy, 0, 0, 6, 0, 360, 531, z, c, o, f)
+        repeat k in 0..8 {
+            let an = k * 45
+            GLn(cx, cy, 6.5 * cos(an), 6.5 * sin(an), 9.5 * cos(an), 9.5 * sin(an), 532 + k, z, c, o, f)
+        }
+    }
+    // ── transport — pencil-glyphs.plm:108-133 (GSkip/GPause/GPlay) verbatim ──
+    // Précédente : barre + triangle pointant vers elle (dir -1) ; suivante : dir 1.
+    component GPrev(cx: number, cy: number, z: number, c: color, o: number, f: number) {
+        GLn(cx, cy, 7, -6, 7, 6, 541, z, c, o, f)
+        GLn(cx, cy, -6, -6, -4, 0, 542, z, c, o, f)
+        GLn(cx, cy, -4, 0, -6, 6, 543, z, c, o, f)
+        GLn(cx, cy, -6, 6, 6, -6, 544, z, c, o, f)
+    }
+    component GNext(cx: number, cy: number, z: number, c: color, o: number, f: number) {
+        GLn(cx, cy, -7, -6, -7, 6, 551, z, c, o, f)
+        GLn(cx, cy, 6, -6, 4, 0, 552, z, c, o, f)
+        GLn(cx, cy, 4, 0, 6, 6, 553, z, c, o, f)
+        GLn(cx, cy, 6, 6, -6, -6, 554, z, c, o, f)
+    }
+    // Deux barres (pause).
+    component GPause(cx: number, cy: number, z: number, c: color, o: number, f: number) {
+        GLn(cx, cy, -3.5, -7, -3.5, 7, 561, z, c, o, f)
+        GLn(cx, cy, 3.5, -7, 3.5, 7, 562, z, c, o, f)
+    }
+    // Triangle pointant à droite (lecture).
+    component GPlay(cx: number, cy: number, z: number, c: color, o: number, f: number) {
+        GLn(cx, cy, -5, -8, 8, 0, 571, z, c, o, f)
+        GLn(cx, cy, 8, 0, -5, 8, 572, z, c, o, f)
+        GLn(cx, cy, -5, 8, -5, -8, 573, z, c, o, f)
+    }
+    // ── haut-parleur, `w` ondes (0..2), `mute` à 1 le barre — pencil-glyphs.plm:223-234 ──
+    component GSpeaker(cx: number, cy: number, w: number, mute: number, z: number, c: color, o: number, f: number) {
+        GLn(cx, cy, -9, -3, -5, -3, 581, z, c, o, f)
+        GLn(cx, cy, -5, -3, 1, -8, 582, z, c, o, f)
+        GLn(cx, cy, 1, -8, 1, 8, 583, z, c, o, f)
+        GLn(cx, cy, 1, 8, -5, 3, 584, z, c, o, f)
+        GLn(cx, cy, -5, 3, -9, 3, 585, z, c, o, f)
+        GLn(cx, cy, -9, 3, -9, -3, 586, z, c, o, f)
+        GArc(cx, cy, 1, 0, 4, 300, 420, 587, z, c, if(w >= 1 and mute < 0.5, o, 0), f)
+        GArc(cx, cy, 1, 0, 8, 300, 420, 588, z, c, if(w >= 2 and mute < 0.5, o, 0), f)
+        GLn(cx, cy, 4, -4, 10, 4, 589, z, c, o * mute, f)
+        GLn(cx, cy, 10, -4, 4, 4, 590, z, c, o * mute, f)
+    }
+    component GVolume(cx: number, cy: number, z: number, c: color, o: number, f: number) {
+        GSpeaker(cx, cy, 2, 0, z, c, o, f)
+    }
+    component GVolumeMuted(cx: number, cy: number, z: number, c: color, o: number, f: number) {
+        GSpeaker(cx, cy, 0, 1, z, c, o, f)
+    }
+    // ── luminosité : soleil, rayons plus longs quand `lv` monte — pencil-glyphs.plm:236-242 ──
+    component GBrightness(cx: number, cy: number, lv: number, z: number, c: color, o: number, f: number) {
+        GArc(cx, cy, 0, 0, 4.5, 0, 360, 601, z, c, o, f)
+        repeat k in 0..8 {
+            let an = k * 45
+            GLn(cx, cy, 7 * cos(an), 7 * sin(an), (8.5 + 2.5 * lv) * cos(an), (8.5 + 2.5 * lv) * sin(an), 602 + k, z, c, o, f)
+        }
+    }
+    // ── téléphone (smartphone : écran + haut-parleur + bouton) ──
+    component GPhone(cx: number, cy: number, z: number, c: color, o: number, f: number) {
+        GBox(cx, cy, -5, -9, 5, 9, 611, z, c, o, f)
+        GLn(cx, cy, -1.5, -6.5, 1.5, -6.5, 612, z, c, o, f)
+        GLn(cx, cy, -1, 6.5, 1, 6.5, 613, z, c, o, f)
+    }
+    // ── chevrons ──
+    component GChevronLeft(cx: number, cy: number, z: number, c: color, o: number, f: number) {
+        GLn(cx, cy, 3, -8, -3, 0, 621, z, c, o, f)
+        GLn(cx, cy, -3, 0, 3, 8, 622, z, c, o, f)
+    }
+    component GChevronRight(cx: number, cy: number, z: number, c: color, o: number, f: number) {
+        GLn(cx, cy, -3, -8, 3, 0, 631, z, c, o, f)
+        GLn(cx, cy, 3, 0, -3, 8, 632, z, c, o, f)
+    }
+    // ── croix (fermer) — pencil-glyphs.plm:162-165 verbatim ──
+    component GClose(cx: number, cy: number, z: number, c: color, o: number, f: number) {
+        GLn(cx, cy, -6, -6, 6, 6, 641, z, c, o, f)
+        GLn(cx, cy, 6, -6, -6, 6, 642, z, c, o, f)
+    }
+}

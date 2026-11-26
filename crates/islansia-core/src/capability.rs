@@ -24,10 +24,24 @@ impl CompositorKind {
     }
 }
 
+/// Niveau de support revendiqué pour un compositeur.
+///
+/// [`SupportLevel::ImplementedUnvalidated`] est le plafond honnête tant que la
+/// cible native n'a pas passé la validation (action 8, passe 25) : le code
+/// existe et passe ses tests hors cible (mocks, sondes), mais aucune preuve
+/// native datée ne porte la revendication. Monter au-dessus exige une preuve
+/// exécutable datée (porte `scripts/validate_artifacts.py`, champ
+/// `release_evidence`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SupportLevel {
+    /// Spécifié dans l'architecture de référence. Valeur conservée pour la
+    /// rétro-compatibilité de sérialisation ; à ne plus revendiquer sans
+    /// preuve native (préférer [`SupportLevel::ImplementedUnvalidated`]).
     Specified,
+    /// Implémenté et testé hors cible native (mocks, sondes), jamais validé
+    /// sur la cible : plafond courant de toute la matrice de support.
+    ImplementedUnvalidated,
     Experimental,
     ExperimentalDegraded,
     Unknown,
@@ -128,6 +142,24 @@ mod tests {
         let capabilities =
             CapabilitySet::unknown(CompositorKind::KdePlasma, SupportLevel::Specified);
         assert!(capabilities.require(Capability::LayerShell).is_err());
+    }
+
+    #[test]
+    fn implemented_unvalidated_se_serialise_en_snake_case() {
+        let serialise = serde_json::to_string(&SupportLevel::ImplementedUnvalidated).unwrap();
+        assert_eq!(serialise, "\"implemented_unvalidated\"");
+    }
+
+    #[test]
+    fn niveaux_historiques_toujours_deserialisables() {
+        assert_eq!(
+            serde_json::from_str::<SupportLevel>("\"specified\"").unwrap(),
+            SupportLevel::Specified
+        );
+        assert_eq!(
+            serde_json::from_str::<SupportLevel>("\"implemented_unvalidated\"").unwrap(),
+            SupportLevel::ImplementedUnvalidated
+        );
     }
 
     #[test]

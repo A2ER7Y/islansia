@@ -1,0 +1,1100 @@
+// ============================================================================
+// vitreus-island.plm — île « Vitreus d'Islansia » (scène pleamar, M1/M2/M4/M5/
+// M6/M8/M10/M11/M12/M13 de la matrice UI → backend réel).
+//
+// Références Vitreus (dépôt natepayn3/Vitreus commit ba3fcd6, MIT — voir
+// NOTICE-VITREUS-MIT.md) :
+//   - pilule 54 px, surface full/full, reserve 62, screens: each max 1 :
+//     vitreus.plm:85,2901,5653 ;
+//   - verre (tint 22%, rim 10%+14%·pv, shine: pointer, ombre drop 1) :
+//     pages/bar_glass.plm:17-27 (ici pv = color_avg CAVA lissée, écart M2) ;
+//   - morph de panneau (clip + pivot/scale, coin 26·cu·(1−0.73·sq)) :
+//     pages/panel_frame.plm:7-23 ;
+//   - cou de raccord (ellipse/box fondu) : pages/bar_shapes.plm:56 adapté ;
+//   - vagues : pages/bar_waves_12.plm (12/24 colonnes → 16 bandes CAVA, écart) ;
+//   - icônes crayon : addons/news-weather/pencil-glyphs.plm (via vitreus-glyphs.plm).
+//
+// Backend RÉEL uniquement (aucun mock) : CAVA (colors.json + bands), MPRIS,
+// notifications, KDE Connect, audio/luminosité — tout arrive par les faits
+// écrits par vitreus-island.luau (contrat §4 de MATRICE-UI-BACKEND.md).
+//
+// ÉCARTS DOCUMENTÉS (assumés, voir aussi les commentaires de section) :
+//   E-cadence : la cadence adaptative de Vitreus (rate suit l'activité) est
+//     REPORTÉE — rate: 60 fixe au pin 0.4.31 (sonde p5 : rate: 60 OK) ;
+//   E-iris : Iris (outil Vitreus hors stack) remplacé par l'accent CAVA
+//     réel (vitreus-palette.plm, M3) ;
+//   E-colonnes : les 12/24 colonnes du visualiseur Vitreus deviennent 16
+//     bandes CAVA verticales (bands[16] réel de islansia-cava) ;
+//   E-typographie : l'horloge de barre Vitreus à trois parties (heure
+//     oversized + minutes accent + date) est REPORTÉE — deux lignes simples
+//     (heure + date), 24 h (convention FR) ;
+//   E-modes : les modes Vitreus inexistants côté Islansia (molette de modes)
+//     sont remplacés par des PANNEAUX ouverts au clic (drawers coulant de la
+//     pilule) — mécanisme lot 2 de island.plm (panel_tuck ~calm + follow +
+//     open: tuck > 0.01) ;
+//   E-lens : `lens = image from lens_path` est REFUSÉ au pin (« expected a
+//     quoted string here », sonde p2b) — la variante B (panel_variant_b)
+//     courbe un fichier statique « lens.png » de banc ; le texte lens_path
+//     reste déclaré comme pont pour la suite.
+//   E-span : le span CANONIQUE du moteur titre est celui de la pilule
+//     (title_span_px, lu par le Luau) ; le titre du panneau lecteur partage la
+//     MÊME phase (title_phase) mais a sa propre fenêtre/mesure — son span est
+//     local (title_span_p) et n'est PAS publié (jamais deux sources de vérité).
+//
+// UNITÉS (pin 0.4.31, cf. island.plm:6-16) : `X%` vaut X/100 ; deux bases :
+// screen.width (horizontal) et bar_h/panneau (vertical). `100%` = 1.0.
+// ============================================================================
+
+import "vitreus-palette.plm"
+import "vitreus-glyphs.plm"
+
+scene VitreusIsland {
+    // ── surface principale (M1 — vitreus.plm:85,5653) ──
+    // full,full + reserve 62 = 8 (marge) + 54 (bar_h). `screens: each max 1` :
+    // la barre vit sur UN écran (copies fermées ailleurs — composition Vitreus).
+    // level overlay pendant qu'un panneau est ouvert (la pilule recouvre le
+    // haut du tiroir). rate: 60 fixe (écart E-cadence).
+    surface {
+        size: full, full
+        anchor: top
+        margin: 0
+        level: top, overlay while panel_notifs == 1 or panel_reader == 1 or panel_controls == 1
+        reserve: 62
+        screens: each max 1
+        keyboard: on_demand while panel_notifs == 1 or panel_reader == 1 or panel_controls == 1
+        rate: 60
+    }
+
+    // Permissions IDENTIQUES à l'île actuelle (island.plm:33-34) — PAS plus.
+    permissions { services: "clock", "media", "media.*", "files", "notifications.*" }
+    permissions { run: "islansia-settings", "gdbus monitor" }
+
+    // Services natifs (vocabulary.rs:130) — PAS de `service notifications`
+    // déclaré : le slot LISTENER est unique, le modèle est rempli par le Luau
+    // (island.plm:51-55). PAS de service audio/brightness : les valeurs de
+    // contrôle arrivent en faits écrits par le Luau (contrat §4).
+    service clock { time: text = "--:--"; date: text }
+    service media {
+        playing: bool = false
+        title: text = ""
+        artist: text = ""
+        album: text = ""
+        art: text = ""
+        player: text = ""
+        length: number = 0
+        position: number = 0
+        rate: number = 1
+        can_seek: bool = false
+    }
+
+    // Notifications réelles (island.plm:56) : rempli PAR LE LUAU.
+    model notes max 10 { id: number; app: text; title: text; body: text; urgency: number; icon: image 12, 12 }
+
+    // ── FROSTING + LENS (M15 — variante B du panneau) ──
+    // blur.wgsl : copie verbatim MIT (passes wide/tall, fichier à côté).
+    // lens.png : image de banc (960×540, copie du fond) — écart E-lens :
+    // le pin refuse `lens = image from lens_path` (sonde p2b), la variante B
+    // courbe donc ce fichier statique ; panel_variant_b (fait, 0 par défaut)
+    // n'active le lens sur AUCUN verre tant qu'il vaut 0.
+    blur = file "vitreus-blur.wgsl" { passes: wide 0.5, tall 1; values: 0.5; reach: 34 }
+    lens = image "lens.png"
+
+    // ========================================================================
+    // FAITS — contrat §4 (MATRICE-UI-BACKEND.md:67-77). Écrits par le Luau,
+    // sauf panel_notifs/panel_reader/panel_controls (pilotés PAR LA SCÈNE)
+    // et les trois ponts titre (écrits par les règles `on change` plus bas).
+    // ========================================================================
+    // CAVA (0..1) — composantes RGB des 4 zones de colors.json (OKLCH réel)
+    fact color_hl_R = 0
+    fact color_hl_G = 0
+    fact color_hl_B = 0
+    fact color_hr_R = 0
+    fact color_hr_G = 0
+    fact color_hr_B = 0
+    fact color_bl_R = 0
+    fact color_bl_G = 0
+    fact color_bl_B = 0
+    fact color_br_R = 0
+    fact color_br_G = 0
+    fact color_br_B = 0
+    // Énergie moyenne LISSÉE (0..100, EMA 0.35/0.12, snap 0 au silence) —
+    // pilote rim/shine (le « battement » du verre, M9) ; JAMAIS une géométrie.
+    fact color_avg = 0
+    // Bandes CAVA brutes 0..100 (binding direct, aucun spring — §11)
+    fact band_0 = 0
+    fact band_1 = 0
+    fact band_2 = 0
+    fact band_3 = 0
+    fact band_4 = 0
+    fact band_5 = 0
+    fact band_6 = 0
+    fact band_7 = 0
+    fact band_8 = 0
+    fact band_9 = 0
+    fact band_10 = 0
+    fact band_11 = 0
+    fact band_12 = 0
+    fact band_13 = 0
+    fact band_14 = 0
+    fact band_15 = 0
+    // Composantes RGB par bande (0..1, token OKLCH du cava)
+    fact band_0_R = 0
+    fact band_0_G = 0
+    fact band_0_B = 0
+    fact band_1_R = 0
+    fact band_1_G = 0
+    fact band_1_B = 0
+    fact band_2_R = 0
+    fact band_2_G = 0
+    fact band_2_B = 0
+    fact band_3_R = 0
+    fact band_3_G = 0
+    fact band_3_B = 0
+    fact band_4_R = 0
+    fact band_4_G = 0
+    fact band_4_B = 0
+    fact band_5_R = 0
+    fact band_5_G = 0
+    fact band_5_B = 0
+    fact band_6_R = 0
+    fact band_6_G = 0
+    fact band_6_B = 0
+    fact band_7_R = 0
+    fact band_7_G = 0
+    fact band_7_B = 0
+    fact band_8_R = 0
+    fact band_8_G = 0
+    fact band_8_B = 0
+    fact band_9_R = 0
+    fact band_9_G = 0
+    fact band_9_B = 0
+    fact band_10_R = 0
+    fact band_10_G = 0
+    fact band_10_B = 0
+    fact band_11_R = 0
+    fact band_11_G = 0
+    fact band_11_B = 0
+    fact band_12_R = 0
+    fact band_12_G = 0
+    fact band_12_B = 0
+    fact band_13_R = 0
+    fact band_13_G = 0
+    fact band_13_B = 0
+    fact band_14_R = 0
+    fact band_14_G = 0
+    fact band_14_B = 0
+    fact band_15_R = 0
+    fact band_15_G = 0
+    fact band_15_B = 0
+    fact cava_alive = 0
+    // Réglages projetés à chaud (M17) — clampés 0..100 côté Luau
+    fact cfg_op_resting = 50
+    fact cfg_op_active = 80
+    // Glass-1 : verre piloté par le store partagé state/glass.json (omnitia / Paramètres)
+    fact glass_tint = 22
+    fact glass_rim_base = 10
+    fact spectrum_on = 1
+    fact panel_variant_b = 0
+    // Notifications (miroirs écrits par le Luau)
+    fact notif_off = 0
+    fact notif_count = 0
+    fact notif_watch_ok = 0
+    // Média (poll-diff MPRIS) — progression 0..1 ancre + horloge Luau
+    fact media_progress = 0
+    // Pont booléen : les expressions de scène ne comparent pas les textes
+    // (island.plm:157-159), le Luau publie la présence de pochette en 0/1.
+    fact has_art = 0
+    fact title_phase = 0.5
+    fact title_span_req = 0
+    // Mode Appel (KDE Connect réel, parser fail-closed, timer 4 min côté Luau)
+    fact call_active = 0
+    fact call_ringing = 0
+    // Contrôles — valeurs affichées ; la SLIDER n'est active que si le fait
+    // `ctl_*_writable` vaut 1 (sonde de commande réussie côté Luau) —
+    // JAMAIS un contrôle décoratif (règle matrice §0).
+    fact audio_pct = 0
+    fact audio_muted = 0
+    fact bright_pct = 0
+    fact bright_present = 0
+    fact net_online = 0
+    fact net_present = 0
+    fact bt_present = 0
+    fact bat_present = 0
+    fact bat_pct = 0
+    fact bat_charging = 0
+    fact ctl_volume_writable = 0
+    fact ctl_bright_writable = 0
+    // Panneaux — pilotés PAR LA SCÈNE (contrat §75) : le Luau n'y touche pas.
+    fact panel_notifs = 0
+    fact panel_reader = 0
+    fact panel_controls = 0
+    // Motion réduit : LU par le Luau (vitreus-island.luau:351,384 — moteur
+    // titre) mais JAMAIS écrit par la logique (piège portail passe 50, le
+    // fait natif d'apparence écraserait toute écriture) ; déclaré pour que
+    // la lecture ne lève pas « no fact » (motif island.plm:167-170).
+    fact motion.reduced = 0
+    // Ponts scène → Luau (span canonique du titre, §77) : publiés par les
+    // règles `on change` du moteur titre plus bas (motif island.plm:634-741).
+    fact title_span_px = 0
+    fact title_win_w_px = 0
+    fact title_fade_px = 0
+
+    // Textes écrits par le Luau (contrat §79) : durée formatée et chemin de
+    // lens (écart E-lens : lens_path n'a pas de consommateur scène au pin).
+    text media_time = ""
+    text lens_path = ""
+
+    // Pochette : chemin porté par media.art (island.plm:183).
+    image pochette = from media.art, 64, 64
+
+    // Événements — tous avec `->` (le Luau les entend) ; payloads : 0/1/2
+    // pour media_cmd, fraction 0..1 pour seek_to, 0..100 pour volume/bright.
+    event panel_page ->
+    event dismiss_row ->
+    event clear_notes ->
+    event settings_launch ->
+    event media_cmd ->
+    event seek_to ->
+    event volume_set ->
+    event bright_set ->
+
+    // ── ressorts Vitreus (M4 — vitreus.plm:13-18 + dédiés) ; valeurs du
+    // contrat §85. Sonde p5 : les huit déclarations passent au pin, y compris
+    // l'écrasement des intégrés lively/calm/quick/slow/gentle. Règle Islansia
+    // conservée : ~calm sur props GÉOMÉTRIQUES seules, jamais des opacités.
+    spring lively = 235, 22
+    spring calm = 208, 27
+    spring quick = 581, 47
+    spring slow = 39, 13
+    spring gentle = 263, 28
+    spring pop = 415, 14
+    spring slide = 304, 28
+    spring setdrip = 120, 13
+
+    // Tucks des tiroirs (mécanisme lot 2, island.plm:152-153) — géométriques.
+    prop notifs_tuck = 0 ~calm
+    follow notifs_tuck = if(panel_notifs == 1, 1, 0)
+    prop reader_tuck = 0 ~calm
+    follow reader_tuck = if(panel_reader == 1, 1, 0)
+    prop controls_tuck = 0 ~calm
+    follow controls_tuck = if(panel_controls == 1, 1, 0)
+    // Pop du badge notifications et de l'état appel (~pop / ~lively)
+    prop badge_pop = 0 ~pop
+    follow badge_pop = if(notif_count > 0, 1, 0)
+    prop call_pop = 0 ~lively
+    follow call_pop = if(call_active == 1, 1, 0)
+
+    // ========================================================================
+    // GÉOMÉTRIE DE LA PILULE (M1) : bar_h 54, marge haut 8, pill centrée.
+    // bar_w = min(24 % de l'écran, 520) — deux bases : screen.width et bar_h.
+    // ========================================================================
+    let bar_h = 54
+    let by0 = 8
+    let pill_cx = screen.width * 50%
+    let pill_cy = by0 + bar_h * 50%
+    let bar_w = min(screen.width * 24%, 520)
+    let bx0 = screen.width * 50% - bar_w / 2
+    let pill_corner = bar_h / 2
+
+    // Opacité du verre : pilule = cfg_op_resting, PANNEAUX ouverts = cfg_op_active
+    // (bornée 0..100 — double garde : clamp ici + clamp côté Luau).
+    let panneaux_ouverts = if(panel_notifs == 1 or panel_reader == 1 or panel_controls == 1, 1, 0)
+    let pill_op = if(panneaux_ouverts == 1, clamp(cfg_op_active, 0, 100) / 100, clamp(cfg_op_resting, 0, 100) / 100)
+
+    // ── clusters ──
+    // Horloge à gauche (convention FR 24 h — service clock natif).
+    let clk_cx = bx0 + 48
+    let clk_right = bx0 + 96
+    // Cluster d'état à droite : engrenage, cloche (+ badge), réseau, batterie.
+    let gear_cx = bx0 + bar_w - 26
+    let bell_cx = gear_cx - 40
+    let net_cx = bell_cx - 38
+    let bat_cx = net_cx - 58
+    // Volume : déclencheur RÉEL du panneau contrôles (audit release 2026-11-15 :
+    // panel_controls n'était JAMAIS mis à 1 — drawer inatteignable, UI morte).
+    let vol_cx = bat_cx - 42
+    let status_left = vol_cx - 22
+    // ── fenêtre du titre (bornée aux deux clusters) ──
+    let title_x0 = clk_right + 10
+    let title_x1 = status_left - 10
+    let title_cx = (title_x0 + title_x1) / 2
+    let title_win_w = max(title_x1 - title_x0, 40)
+    // Fondu de bord (motif island.plm:693, bornes adaptées à la pilule) :
+    // plancher ~1 glyphe, plafond 16 px.
+    let title_fade = clamp(title_win_w * 12%, 4, 16)
+
+    // ========================================================================
+    // CORPS DE VERRE DE LA PILULE (M2 — bar_glass.plm:17-27).
+    // Sonde p4 : `rim:` et `shadow:` n'existent que sur un `body` au pin
+    // 0.4.31 (« 'rim' does not exist here » sur un path) — la pilule est donc
+    // un body à UN enfant box arrondi (coin = bar_h/2 = 27) : même silhouette
+    // qu'une path, avec le verre complet.
+    // drop fixé à 1 (écart assumé : le drop Vitreus suit le scroll, l'île ne
+    // scrolle pas) → ombre `0, 7, 20, 24%, deep`.
+    // rim = 10% + 14% * (color_avg / 100) — le battement `pv` de Vitreus
+    // ré-attaché à l'énergie CAVA RÉELLE (M2/M9).
+    // lens: false : le bending par screencopy n'existe pas sous KWin
+    // (island.plm:303-305) — flou délégué au compositeur.
+    // ========================================================================
+    body {
+        color: panel
+        glass: 100%
+        lens: false
+        tint: glass_tint * 1%
+        rim: glass_rim_base * 1% + 14% * (beat / 100)
+        shine: pointer
+        shadow: 0, 7, 20, 24%, deep
+        opacity: pill_op
+        box { at: pill_cx, pill_cy; size: bar_w, bar_h; corner: pill_corner }
+    }
+
+    // ========================================================================
+    // 16 BANDES CAVA (M8 — écart E-colonnes : 12/24 colonnes Vitreus → 16
+    // bandes réelles de islansia-cava). Vagues Vitreus (bar_waves_12.plm) :
+    // colonnes debout sur le bord bas de la pilule, coin = largeur * 0.45.
+    // PEINTURES APRÈS le corps de verre (devant le verre, derrière le
+    // contenu — ordre de rendu = ordre d'écriture, 11-language-ref:209).
+    // L'intensité est la LONGUEUR : hauteur = band_N / 100 * (bar_h - 10),
+    // opacité 100 %, binding DIRECT sans spring (règle §11 de la matrice :
+    // aucun ressort sur une valeur haute fréquence). Extinction au silence :
+    // show exige spectrum_on == 1 ET cava_alive == 1 (bandes à 0 → hauteur 0).
+    // ========================================================================
+    let cav_pad = 12
+    let cav_gap = 3
+    let cav_bw = (bar_w - cav_pad * 2 - cav_gap * 15) / 16
+    let cav_max = bar_h - 10
+    box { from: bx0 + cav_pad, by0 + bar_h - cav_max * band_0 / 100; size: cav_bw, cav_max * band_0 / 100; corner: cav_bw * 0.45; color: rgb(band_0_R, band_0_G, band_0_B); opacity: 100%; show: spectrum_on == 1 and cava_alive == 1 }
+    box { from: bx0 + cav_pad + (cav_bw + cav_gap) * 1, by0 + bar_h - cav_max * band_1 / 100; size: cav_bw, cav_max * band_1 / 100; corner: cav_bw * 0.45; color: rgb(band_1_R, band_1_G, band_1_B); opacity: 100%; show: spectrum_on == 1 and cava_alive == 1 }
+    box { from: bx0 + cav_pad + (cav_bw + cav_gap) * 2, by0 + bar_h - cav_max * band_2 / 100; size: cav_bw, cav_max * band_2 / 100; corner: cav_bw * 0.45; color: rgb(band_2_R, band_2_G, band_2_B); opacity: 100%; show: spectrum_on == 1 and cava_alive == 1 }
+    box { from: bx0 + cav_pad + (cav_bw + cav_gap) * 3, by0 + bar_h - cav_max * band_3 / 100; size: cav_bw, cav_max * band_3 / 100; corner: cav_bw * 0.45; color: rgb(band_3_R, band_3_G, band_3_B); opacity: 100%; show: spectrum_on == 1 and cava_alive == 1 }
+    box { from: bx0 + cav_pad + (cav_bw + cav_gap) * 4, by0 + bar_h - cav_max * band_4 / 100; size: cav_bw, cav_max * band_4 / 100; corner: cav_bw * 0.45; color: rgb(band_4_R, band_4_G, band_4_B); opacity: 100%; show: spectrum_on == 1 and cava_alive == 1 }
+    box { from: bx0 + cav_pad + (cav_bw + cav_gap) * 5, by0 + bar_h - cav_max * band_5 / 100; size: cav_bw, cav_max * band_5 / 100; corner: cav_bw * 0.45; color: rgb(band_5_R, band_5_G, band_5_B); opacity: 100%; show: spectrum_on == 1 and cava_alive == 1 }
+    box { from: bx0 + cav_pad + (cav_bw + cav_gap) * 6, by0 + bar_h - cav_max * band_6 / 100; size: cav_bw, cav_max * band_6 / 100; corner: cav_bw * 0.45; color: rgb(band_6_R, band_6_G, band_6_B); opacity: 100%; show: spectrum_on == 1 and cava_alive == 1 }
+    box { from: bx0 + cav_pad + (cav_bw + cav_gap) * 7, by0 + bar_h - cav_max * band_7 / 100; size: cav_bw, cav_max * band_7 / 100; corner: cav_bw * 0.45; color: rgb(band_7_R, band_7_G, band_7_B); opacity: 100%; show: spectrum_on == 1 and cava_alive == 1 }
+    box { from: bx0 + cav_pad + (cav_bw + cav_gap) * 8, by0 + bar_h - cav_max * band_8 / 100; size: cav_bw, cav_max * band_8 / 100; corner: cav_bw * 0.45; color: rgb(band_8_R, band_8_G, band_8_B); opacity: 100%; show: spectrum_on == 1 and cava_alive == 1 }
+    box { from: bx0 + cav_pad + (cav_bw + cav_gap) * 9, by0 + bar_h - cav_max * band_9 / 100; size: cav_bw, cav_max * band_9 / 100; corner: cav_bw * 0.45; color: rgb(band_9_R, band_9_G, band_9_B); opacity: 100%; show: spectrum_on == 1 and cava_alive == 1 }
+    box { from: bx0 + cav_pad + (cav_bw + cav_gap) * 10, by0 + bar_h - cav_max * band_10 / 100; size: cav_bw, cav_max * band_10 / 100; corner: cav_bw * 0.45; color: rgb(band_10_R, band_10_G, band_10_B); opacity: 100%; show: spectrum_on == 1 and cava_alive == 1 }
+    box { from: bx0 + cav_pad + (cav_bw + cav_gap) * 11, by0 + bar_h - cav_max * band_11 / 100; size: cav_bw, cav_max * band_11 / 100; corner: cav_bw * 0.45; color: rgb(band_11_R, band_11_G, band_11_B); opacity: 100%; show: spectrum_on == 1 and cava_alive == 1 }
+    box { from: bx0 + cav_pad + (cav_bw + cav_gap) * 12, by0 + bar_h - cav_max * band_12 / 100; size: cav_bw, cav_max * band_12 / 100; corner: cav_bw * 0.45; color: rgb(band_12_R, band_12_G, band_12_B); opacity: 100%; show: spectrum_on == 1 and cava_alive == 1 }
+    box { from: bx0 + cav_pad + (cav_bw + cav_gap) * 13, by0 + bar_h - cav_max * band_13 / 100; size: cav_bw, cav_max * band_13 / 100; corner: cav_bw * 0.45; color: rgb(band_13_R, band_13_G, band_13_B); opacity: 100%; show: spectrum_on == 1 and cava_alive == 1 }
+    box { from: bx0 + cav_pad + (cav_bw + cav_gap) * 14, by0 + bar_h - cav_max * band_14 / 100; size: cav_bw, cav_max * band_14 / 100; corner: cav_bw * 0.45; color: rgb(band_14_R, band_14_G, band_14_B); opacity: 100%; show: spectrum_on == 1 and cava_alive == 1 }
+    box { from: bx0 + cav_pad + (cav_bw + cav_gap) * 15, by0 + bar_h - cav_max * band_15 / 100; size: cav_bw, cav_max * band_15 / 100; corner: cav_bw * 0.45; color: rgb(band_15_R, band_15_G, band_15_B); opacity: 100%; show: spectrum_on == 1 and cava_alive == 1 }
+
+    // ========================================================================
+    // HORLOGE (M6) — deux lignes simples à gauche. Écart E-typographie : la
+    // horloge Vitreus à trois parties (heure oversized + minutes accent +
+    // date, vitreus.plm clock12/clock_h) est REPORTÉE ; 24 h (convention FR).
+    // ========================================================================
+    text clock.time {
+        at: clk_cx, by0 + 21
+        anchor: center
+        size: 15
+        weight: 600
+        color: ink
+    }
+    text clock.date {
+        at: clk_cx, by0 + 39
+        anchor: center
+        size: 8.5
+        weight: 450
+        color: faint
+    }
+
+    // ========================================================================
+    // MOTEUR TITRE (M7) — UNE instance dans la pilule, boucle infinie 90 px/s
+    // côté Luau. Motif island.plm:634-741 copié : mesure, fenêtre bornée aux
+    // clusters, fondu par lettre (letter_opacity, jamais de clip qui tranche),
+    // phase (title_phase, 0..1 écrite par le Luau), span canonique publié par
+    // les règles `on change` (PASSE 49 : une seule formule, ici ; le Luau lit
+    // title_span_px — et la règle de requête title_span_req republie au
+    // chargement à chaud).
+    // ========================================================================
+    measure title_w
+
+    let title_span = title_w.width + title_win_w + title_fade * 4
+    let title_shift = if(title_w.width > title_win_w, (title_phase - 50%) * title_span, 0)
+
+    on change title_w.width { title_span_px = title_span }
+    on change title_win_w { title_win_w_px = title_win_w; title_fade_px = title_fade; title_span_px = title_span }
+    on change title_span_req { title_span_px = title_span }
+
+    // Lecteur mini — titre défilant (fondu par lettre, island.plm:763-770)
+    text media.title {
+        at: title_cx + title_shift, pill_cy
+        anchor: center; lines: 1
+        size: 13; weight: 500; color: ink
+        letter_opacity: clamp((title_win_w * 50% + title_fade - abs(title_shift + (letter + 50% - letters * 50%) * title_w.width / max(letters, 1))) / title_fade, 0, 1)
+        show: call_active == 0 and media.length > 0
+        measure: title_w
+    }
+    // Placeholder : pas de lecture (et pas d'appel) — jamais de vide.
+    text "Aucune lecture" {
+        at: title_cx, pill_cy
+        anchor: center
+        size: 12; weight: 450; color: faint
+        show: call_active == 0 and media.length == 0
+    }
+
+    // ── ÉTAT APPEL (M11) — remplace le contenu du centre (show exclusifs) :
+    // le titre et le placeholder ci-dessus portent `call_active == 0`.
+    // Textes : « appel entrant » (sonnerie) sinon « appel en cours — retour
+    // auto 4 min » (le repli minuterie est ANNONCÉ, island.plm:970-977).
+    group {
+        pivot: title_cx, pill_cy
+        scale: max(call_pop, 0.05)
+        GPhone(title_cx - 84, pill_cy, 0.62, ink, 90%, 0)
+        text "appel entrant" {
+            at: title_cx - 60, pill_cy
+            anchor: left center
+            size: 12; weight: 600; color: alert
+            show: call_ringing == 1
+        }
+        text "appel en cours — retour auto 4 min" {
+            at: title_cx - 60, pill_cy
+            anchor: left center
+            size: 11; weight: 500; color: ink
+            show: call_active == 1 and call_ringing == 0
+        }
+    }
+
+    // ========================================================================
+    // CLUSTER D'ÉTAT (droite) — glyphes crayon (M16), valeurs RÉELLES.
+    // Batterie (si présente), réseau (wifi/wifi_off exclusifs), cloche
+    // (bell / bell_dot exclusifs) + badge count, engrenage. Un composant ne
+    // porte pas de `show:` — chaque variante vit dans un groupe conditionnel
+    // (motif GWeather de pencil-glyphs.plm:252). Icônes au repos : f = 0.
+    // ========================================================================
+    group {
+        show: bat_present == 1
+        GBattery(bat_cx, pill_cy, bat_pct / 100, 0.7, ink, 85%, 0)
+    }
+    text "{bat_pct}%" {
+        at: bat_cx + 16, pill_cy
+        anchor: left center
+        size: 9.5; weight: 450; color: faint
+        show: bat_present == 1
+    }
+    group { show: net_present == 1 and net_online == 1; GWifi(net_cx, pill_cy, 0.7, ink, 85%, 0) }
+    group { show: net_present == 1 and net_online == 0; GWifiOff(net_cx, pill_cy, 0.7, off, 85%, 0) }
+    // Volume (état RÉEL du service audio) — cliquable : ouvre le panneau
+    // contrôles (audit release : sans cette zone, panel_controls restait à 0).
+    group { show: audio_muted == 1; GVolumeMuted(vol_cx, pill_cy, 0.7, ink, 85%, 0) }
+    group { show: audio_muted == 0; GVolume(vol_cx, pill_cy, 0.7, ink, 85%, 0) }
+    group { show: notif_count == 0; GBell(bell_cx, pill_cy, 0, 0.7, ink, 85%, 0) }
+    group { show: notif_count > 0; GBellDot(bell_cx, pill_cy, 0.7, ink, 85%, 0) }
+    // Badge notifications : compte RÉEL (notif_count écrit par le Luau).
+    group {
+        pivot: bell_cx + 8, by0 + 10
+        scale: max(badge_pop, 0.05)
+        box { from: bell_cx + 1, by0 + 4; size: 15, 12; corner: 6; color: alert; show: notif_count > 0 }
+        text "{notif_count}" {
+            at: bell_cx + 8.5, by0 + 10
+            anchor: center
+            size: 8; weight: 600; color: onmint
+            show: notif_count > 0
+        }
+    }
+    GGear(gear_cx, pill_cy, 0.7, ink, 85%, 0)
+
+    // ========================================================================
+    // ZONES DE CLIC DE LA PILULE (motif passe 16, island.plm:458-572) :
+    // 4 tranches `zone path` NON PEINTES épousant la forme arrondie (caps
+    // gauche/droite en courbes). De deux zones qui se recouvrent, la presse
+    // va à la dernière déclarée ; ici elles sont jointives, sans recouvrement.
+    // hit_gauche (horloge) : AUCUNE action — la zone existe (curseur/label),
+    // aucune règle press. `on press right <zone> { }` vide sur CHAQUE zone
+    // nommée (compiler.rs:7629 : pose right_click_quits=false pour la scène —
+    // sans lui, un vrai clic droit ferme tout le runtime).
+    // ========================================================================
+    // Bornes de tranches (audit F8 : plus AUCUN recouvrement). Le centre
+    // s'arrête au cluster d'état (status_left - 8) ; chaque icône actionnable
+    // a sa tranche propre ; bat/net (lecture seule) n'ont PAS de zone.
+    let centre_x1 = clk_right + 6
+    let centre_x2 = status_left - 8
+    let bell_x1 = bell_cx - 20
+    let bell_x2 = bell_cx + 20
+    let gear_x1 = gear_cx - 20
+
+    zone path hit_gauche {
+        move bx0 + pill_corner, by0
+        line centre_x1, by0
+        line centre_x1, by0 + bar_h
+        line bx0 + pill_corner, by0 + bar_h
+        curve bx0, pill_cy via bx0, by0 + bar_h - pill_corner
+        curve bx0 + pill_corner, by0 via bx0, by0 + pill_corner
+        close
+        cursor: pointer
+        label: "Horloge"
+    }
+    zone path hit_centre {
+        move centre_x1, by0
+        line centre_x2, by0
+        line centre_x2, by0 + bar_h
+        line centre_x1, by0 + bar_h
+        close
+        cursor: pointer
+        label: "Lecteur"
+    }
+    zone path bell_zone {
+        move bell_x1, by0
+        line bell_x2, by0
+        line bell_x2, by0 + bar_h
+        line bell_x1, by0 + bar_h
+        close
+        cursor: pointer
+        label: "Notifications"
+    }
+    zone path gear_zone {
+        move gear_x1, by0
+        line bx0 + bar_w - pill_corner, by0
+        curve bx0 + bar_w, pill_cy via bx0 + bar_w, by0 + pill_corner
+        curve bx0 + bar_w - pill_corner, by0 + bar_h via bx0 + bar_w, by0 + bar_h - pill_corner
+        line gear_x1, by0 + bar_h
+        close
+        cursor: pointer
+        label: "Paramètres"
+    }
+    // Tranche volume (audit release : déclencheur du panneau contrôles).
+    zone path vol_zone {
+        move vol_cx - 20, by0
+        line vol_cx + 20, by0
+        line vol_cx + 20, by0 + bar_h
+        line vol_cx - 20, by0 + bar_h
+        close
+        cursor: pointer
+        label: "Volume"
+    }
+
+    // Ouverture EXCLUSIVE des panneaux (contrat §75 — motif matrice : toggle
+    // + fermeture des deux autres). `toggle` marche sur un fait 0/1
+    // (render.rs:2890 : >0.5 → 0 sinon 1).
+    on press hit_centre {
+        toggle panel_reader
+        panel_notifs = 0
+        panel_controls = 0
+    }
+    on press bell_zone {
+        toggle panel_notifs
+        panel_reader = 0
+        panel_controls = 0
+    }
+    on press vol_zone {
+        toggle panel_controls
+        panel_reader = 0
+        panel_notifs = 0
+    }
+    on press gear_zone { emit settings_launch }
+
+    // Clic droit : AUCUNE action — corps vide volontaire sur CHAQUE zone nommée.
+    on press right hit_gauche { }
+    on press right hit_centre { }
+    on press right bell_zone { }
+    on press right gear_zone { }
+    on press right vol_zone { }
+
+    // Molette de PAGINATION du panneau notifications — sur les tranches de la
+    // PILULE (island.plm:550-559 : la molette sur le corps d'une surface
+    // secondaire ne délivre PAS au pin, banc-scroll — les tranches de l'île
+    // sont le chemin éprouvé ; les zones du tiroir gardent leur règle au
+    // cas où le routage change, voir drawer_notifs plus bas).
+    on scroll hit_gauche while panel_notifs == 1 { emit panel_page(wheel) }
+    on scroll hit_centre while panel_notifs == 1 { emit panel_page(wheel) }
+    on scroll bell_zone while panel_notifs == 1 { emit panel_page(wheel) }
+    on scroll gear_zone while panel_notifs == 1 { emit panel_page(wheel) }
+    on scroll vol_zone while panel_notifs == 1 { emit panel_page(wheel) }
+
+    // ========================================================================
+    // TIRoir 1 — PANNEAU NOTIFICATIONS (M10, lot 2 préservé).
+    // Surface dédiée (deux surfaces distinctes : aucune peinture sous l'île,
+    // z-order sans conséquence — island.plm:1005-1023) ; ouverture = tuck
+    // ~calm + open: tuck > 0.01 (la surface se ferme une fois le repli fini).
+    // MORPH VITREUS (panel_frame.plm:7-23) : clip box qui grandit depuis le
+    // bord haut (haut figé à py0) + groupe intérieur pivot/scale depuis ce
+    // bord ; coin haut 26 * cu * (1 - 0.73 * sq) avec cu = 1.15 (échelle
+    // Vitreus u = 1.35 recalée, matrice M1) ; montée du contenu
+    // move: 0, (1 - tuck) * 12 * cu (panel_frame.plm:22).
+    // Les let de la scène racine ne sont pas visibles depuis une surface
+    // nommée (island.plm:1026-1027) : la surface redéclare ses bases.
+    // ========================================================================
+    surface drawer_notifs {
+        size: full, 360
+        anchor: top
+        // margin -62 : la RÉSERVE 62 de la surface principale pousse toute
+        // surface top de 62 px (sémantique layer-shell) — sans compensation le
+        // panneau naissait à y=120, un noir de 56 px le séparait de la pilule.
+        // À -62, l'origine revient à 0 et le corps (py0 = 58) passe SOUS le
+        // bas de la pilule (62) : raccord physique, le cou est dessus.
+        margin: -62
+        reserve: 0
+        screens: each max 1
+        open: notifs_tuck > 0.01
+
+        let bar_h = 54
+        let by0 = 8
+        let cu = 1.15
+        let sq = 0
+        let coin_haut = 26 * cu * (1 - 0.73 * sq)
+        let coin_morph = 12 + (coin_haut - 12) * notifs_tuck
+        let pw = min(screen.width * 22%, 460)
+        let ph = 250
+        let pcx = screen.width * 50%
+        let px0 = pcx - pw / 2
+        let py0 = by0 + bar_h - 4
+        let verre_op = clamp(cfg_op_active, 0, 100) / 100
+
+        group {
+            opacity: notifs_tuck
+            clip inset 2 box { at: pcx, py0 + ph * notifs_tuck * 50%; size: pw, ph * notifs_tuck; corner: coin_morph }
+            // cou de raccord (bar_shapes.plm:56 adapté) : box de verre sous la
+            // pilule, fondu `blend:` — hors du groupe scalé (position fixe).
+            box { from: pcx - 45, by0 + bar_h - 6; size: 90, 14; corner: 7; color: panel; glass: 100%; blend: 12; opacity: notifs_tuck * verre_op }
+            group {
+                pivot: pcx, py0
+                scale: max(notifs_tuck, 0.05)
+                body {
+                    color: panel
+                    glass: 100%
+                    lens: panel_variant_b == 1
+                    tint: 22%
+                    rim: 10% + 14% * (beat / 100)
+                    shine: pointer
+                    shadow: 0, 7, 20, 24%, deep
+                    opacity: verre_op
+                    box { at: pcx, py0 + ph / 2; size: pw, ph; corner: coin_haut }
+                }
+                // montée du contenu (panel_frame.plm:22-23)
+                group {
+                    move: 0, (1 - notifs_tuck) * 12 * cu
+                    text "Notifications" {
+                        at: px0 + 24, py0 + 28
+                        anchor: left center
+                        size: 13; weight: 600; color: ink
+                    }
+                    text "{notif_count}" {
+                        at: px0 + 132, py0 + 28
+                        anchor: left center
+                        size: 11; weight: 500; color: faint
+                    }
+                    text "Tout effacer" {
+                        at: pcx + pw / 2 - 90, py0 + 28
+                        anchor: center
+                        size: 11; weight: 500; color: mint
+                        show: notes.count > 0
+                    }
+                    text "Aucune notification" {
+                        at: pcx, py0 + 130
+                        anchor: center
+                        size: 12; weight: 450; color: faint
+                        show: notes.count == 0
+                    }
+                    // watcher absent → MARQUÉ INDISPONIBLE (jamais un décor)
+                    text "watcher notifications indisponible" {
+                        at: pcx, py0 + 150
+                        anchor: center
+                        size: 9.5; weight: 400; color: off
+                        show: notif_watch_ok == 0
+                    }
+                    // 5 lignes visibles (motif lot 2, island.plm:1060-1076) :
+                    // icône, app · titre, corps, croix dismiss.
+                    for n in notes {
+                        image n.icon {
+                            at: px0 + 34, py0 + 60 + (n.index - notif_off) * 38
+                            size: 16, 16
+                            show: n.index >= notif_off and n.index < notif_off + 5
+                        }
+                        text "{n.app} · {n.title}" {
+                            at: px0 + 56, py0 + 56 + (n.index - notif_off) * 38
+                            anchor: left center
+                            size: 11; weight: 500; color: ink
+                            width: pw - 120
+                            lines: 1
+                            show: n.index >= notif_off and n.index < notif_off + 5
+                        }
+                        text n.body {
+                            at: px0 + 56, py0 + 72 + (n.index - notif_off) * 38
+                            anchor: left center
+                            size: 9.5; weight: 400; color: faint
+                            width: pw - 120
+                            lines: 1
+                            show: n.index >= notif_off and n.index < notif_off + 5
+                        }
+                    }
+                    repeat k in 0..5 {
+                        box { from: px0 + pw - 42, py0 + 56 + (k - notif_off) * 38 - 1; size: 7 * 2, 2; rotate: 45deg; color: faint; show: notes.count > notif_off + k }
+                        box { from: px0 + pw - 42, py0 + 56 + (k - notif_off) * 38 - 1; size: 7 * 2, 2; rotate: -45deg; color: faint; show: notes.count > notif_off + k }
+                    }
+                }
+            }
+        }
+
+        // Zones du tiroir (hors groupe : zones non peintes, le clip ne les
+        // concerne pas — vitreus-panel-a.plm:163-166). Molette sur le corps :
+        // règle posée mais NON ROUTÉE au pin (banc-scroll) — la pagination
+        // roule sur les tranches de la pilule (règles ci-dessus).
+        zone box hit_tiroir_n { from: px0, py0; size: pw, ph; cursor: pointer; label: "Panneau notifications"; active: panel_notifs == 1 }
+        on scroll hit_tiroir_n while panel_notifs == 1 { emit panel_page(wheel) }
+        zone box hit_effacer { from: pcx + pw / 2 - 160, py0 + 14; size: 140, 28; cursor: pointer; label: "Tout effacer"; active: panel_notifs == 1; show: notes.count > 0 }
+        on press hit_effacer while notes.count > 0 { emit clear_notes }
+        repeat k in 0..5 {
+            zone box dismiss.$k { from: px0 + pw - 56, py0 + 56 + (k - notif_off) * 38 - 14; size: 28, 28; cursor: pointer; label: "Effacer cette notification"; active: panel_notifs == 1; show: notes.count > notif_off + k }
+            on press dismiss.$k while notes.count > notif_off + k { emit dismiss_row(k) }
+            on press right dismiss.$k { }
+        }
+        on press right hit_tiroir_n { }
+        on press right hit_effacer { }
+    }
+
+    // ========================================================================
+    // TIRoir 2 — PANNEAU LECTEUR (M7) : pochette réelle (media.art), moteur
+    // titre (MÊME phase title_phase, fenêtre propre — span LOCAL non publié,
+    // écart E-span), artiste, barre de progression + seek gardé par
+    // media.can_seek (motif island.plm:898-911), durée live du Luau
+    // (media.position est figé entre les signaux MPRIS — island.plm:175-179),
+    // transport prev/play-pause/next → media_cmd(0|1|2).
+    // ========================================================================
+    surface drawer_reader {
+        size: full, 360
+        anchor: top
+        margin: -62
+        reserve: 0
+        screens: each max 1
+        open: reader_tuck > 0.01
+
+        let bar_h = 54
+        let by0 = 8
+        let cu = 1.15
+        let sq = 0
+        let coin_haut = 26 * cu * (1 - 0.73 * sq)
+        let coin_morph = 12 + (coin_haut - 12) * reader_tuck
+        let pw = min(screen.width * 22%, 460)
+        let ph = 224
+        let pcx = screen.width * 50%
+        let px0 = pcx - pw / 2
+        let py0 = by0 + bar_h - 4
+        let verre_op = clamp(cfg_op_active, 0, 100) / 100
+
+        group {
+            opacity: reader_tuck
+            clip inset 2 box { at: pcx, py0 + ph * reader_tuck * 50%; size: pw, ph * reader_tuck; corner: coin_morph }
+            box { from: pcx - 45, by0 + bar_h - 6; size: 90, 14; corner: 7; color: panel; glass: 100%; blend: 12; opacity: reader_tuck * verre_op }
+            group {
+                pivot: pcx, py0
+                scale: max(reader_tuck, 0.05)
+                body {
+                    color: panel
+                    glass: 100%
+                    lens: panel_variant_b == 1
+                    tint: 22%
+                    rim: 10% + 14% * (beat / 100)
+                    shine: pointer
+                    shadow: 0, 7, 20, 24%, deep
+                    opacity: verre_op
+                    box { at: pcx, py0 + ph / 2; size: pw, ph; corner: coin_haut }
+                }
+                group {
+                    move: 0, (1 - reader_tuck) * 12 * cu
+                    // pochette dans un clip box arrondi (coin par clip — pas
+                    // de corner sur image, island.plm:442-455), show has_art
+                    group {
+                        show: has_art == 1
+                        clip box {
+                            from: px0 + 24, py0 + 24
+                            size: 64, 64
+                            corner: 12
+                            color: deep
+                        }
+                        image pochette {
+                            at: px0 + 24, py0 + 24
+                            size: 64, 64
+                            fit: cover
+                        }
+                    }
+                    // placeholder pochette : carré éteint (jamais de vide)
+                    box { from: px0 + 24, py0 + 24; size: 64, 64; corner: 12; color: deep; show: has_art == 0 }
+
+                    // moteur titre du panneau — MÊME phase, fenêtre propre
+                    measure title_p
+                    let art_w = if(has_art == 1, 88, 24)
+                    let title_x0p = px0 + 24 + art_w
+                    let title_x1p = px0 + pw - 24
+                    let title_win_p = max(title_x1p - title_x0p, 40)
+                    let title_fade_p = clamp(title_win_p * 12%, 4, 16)
+                    let title_span_p = title_p.width + title_win_p + title_fade_p * 4
+                    let title_shift_p = if(title_p.width > title_win_p, (title_phase - 50%) * title_span_p, 0)
+                    text media.title {
+                        at: title_x0p + title_win_p * 50% + title_shift_p, py0 + 44
+                        anchor: center; lines: 1
+                        size: 13.5; weight: 600; color: ink
+                        letter_opacity: clamp((title_win_p * 50% + title_fade_p - abs(title_shift_p + (letter + 50% - letters * 50%) * title_p.width / max(letters, 1))) / title_fade_p, 0, 1)
+                        measure: title_p
+                    }
+                    text media.artist {
+                        at: title_x0p + title_win_p * 50%, py0 + 66
+                        anchor: center; lines: 1
+                        size: 10.5; weight: 450; color: faint
+                        width: title_win_p
+                    }
+
+                    // barre de progression : piste + remplissage RÉELS
+                    let barre_x0 = px0 + 24
+                    let barre_w = pw - 48
+                    let barre_y = py0 + 106
+                    box { from: barre_x0, barre_y; size: barre_w, 4; corner: 2; color: off; show: media.length > 0 }
+                    box { from: barre_x0, barre_y; size: barre_w * media_progress, 4; corner: 2; color: accent; show: media.length > 0 }
+                    // durée live écrite par le Luau ("1:23 / 4:05")
+                    text media_time {
+                        at: pcx, barre_y + 18
+                        anchor: center; lines: 1
+                        size: 9.5; weight: 450; color: faint
+                        show: media.length > 0
+                    }
+
+                    // transport : 3 glyphes → media_cmd(0|1|2) (motif
+                    // island.plm:813-908 ; glyphes visibles selon l'état réel
+                    // media.playing, garde while identique au show)
+                    let btn_w = 44
+                    let btn_h = 34
+                    let btn_y = py0 + 148
+                    let btn_x0 = pcx - (btn_w * 3 + 24 * 2) / 2
+                    let play_cx = btn_x0 + btn_w + 24 + btn_w * 50%
+                    let prev_cx = btn_x0 + btn_w * 50%
+                    let next_cx = btn_x0 + (btn_w + 24) * 2 + btn_w * 50%
+                    GPrev(prev_cx, btn_y + btn_h * 50%, 0.62, ink, 90%, 0)
+                    GNext(next_cx, btn_y + btn_h * 50%, 0.62, ink, 90%, 0)
+                    // play/pause exclusifs selon l'état RÉEL du lecteur
+                    group { show: media.playing; GPause(play_cx, btn_y + btn_h * 50%, 0.62, ink, 90%, 0) }
+                    group { show: not media.playing; GPlay(play_cx, btn_y + btn_h * 50%, 0.62, ink, 90%, 0) }
+
+                    // seek : zone élargie verticalement (barre 4 px
+                    // infrappable), garde media.can_seek (island.plm:909-911)
+                    zone box seekbar {
+                        from: barre_x0, barre_y - 12
+                        size: barre_w, 28
+                        cursor: pointer
+                        label: "Position du morceau"
+                        active: panel_reader == 1
+                        show: media.length > 0
+                    }
+                    zone box media_prev {
+                        from: btn_x0, btn_y
+                        size: btn_w, btn_h
+                        cursor: pointer
+                        label: "Piste précédente"
+                        active: panel_reader == 1
+                        show: media.length > 0
+                    }
+                    zone box media_play {
+                        from: btn_x0 + btn_w + 24, btn_y
+                        size: btn_w, btn_h
+                        cursor: pointer
+                        label: "Lecture / pause"
+                        active: panel_reader == 1
+                        show: media.length > 0
+                    }
+                    zone box media_next {
+                        from: btn_x0 + (btn_w + 24) * 2, btn_y
+                        size: btn_w, btn_h
+                        cursor: pointer
+                        label: "Piste suivante"
+                        active: panel_reader == 1
+                        show: media.length > 0
+                    }
+                    on press media_prev while media.length > 0 { emit media_cmd(0) }
+                    on press media_play while media.length > 0 { emit media_cmd(1) }
+                    on press media_next while media.length > 0 { emit media_cmd(2) }
+                    on press seekbar while media.can_seek {
+                        emit seek_to((pointer.x - barre_x0) / barre_w)
+                    }
+                    on press right seekbar { }
+                    on press right media_prev { }
+                    on press right media_play { }
+                    on press right media_next { }
+                }
+            }
+        }
+
+        zone box hit_tiroir_r { from: px0, py0; size: pw, ph; cursor: pointer; label: "Panneau lecteur"; active: panel_reader == 1 }
+        on press right hit_tiroir_r { }
+    }
+
+    // ========================================================================
+    // TIRoir 3 — PANNEAU CONTRÔLES (M13) : volume et luminosité réglables
+    // SEULEMENT si le fait ctl_*_writable vaut 1 (sonde de commande réussie
+    // côté Luau) — sinon VALEUR AFFICHÉE SEULE, jamais un contrôle décoratif.
+    // Luminosité absente (bright_present == 0) → « indisponible » affiché
+    // (règle matrice §0 : fonction sans backend = MARQUÉE INDISPONIBLE).
+    // Rangées lecture seule : réseau, bluetooth, batterie (valeurs réelles).
+    // ========================================================================
+    surface drawer_controls {
+        size: full, 360
+        anchor: top
+        margin: -62
+        reserve: 0
+        screens: each max 1
+        open: controls_tuck > 0.01
+
+        let bar_h = 54
+        let by0 = 8
+        let cu = 1.15
+        let sq = 0
+        let coin_haut = 26 * cu * (1 - 0.73 * sq)
+        let coin_morph = 12 + (coin_haut - 12) * controls_tuck
+        let pw = min(screen.width * 22%, 460)
+        let ph = 216
+        let pcx = screen.width * 50%
+        let px0 = pcx - pw / 2
+        let py0 = by0 + bar_h - 4
+        let verre_op = clamp(cfg_op_active, 0, 100) / 100
+
+        group {
+            opacity: controls_tuck
+            clip inset 2 box { at: pcx, py0 + ph * controls_tuck * 50%; size: pw, ph * controls_tuck; corner: coin_morph }
+            box { from: pcx - 45, by0 + bar_h - 6; size: 90, 14; corner: 7; color: panel; glass: 100%; blend: 12; opacity: controls_tuck * verre_op }
+            group {
+                pivot: pcx, py0
+                scale: max(controls_tuck, 0.05)
+                body {
+                    color: panel
+                    glass: 100%
+                    lens: panel_variant_b == 1
+                    tint: 22%
+                    rim: 10% + 14% * (beat / 100)
+                    shine: pointer
+                    shadow: 0, 7, 20, 24%, deep
+                    opacity: verre_op
+                    box { at: pcx, py0 + ph / 2; size: pw, ph; corner: coin_haut }
+                }
+                group {
+                    move: 0, (1 - controls_tuck) * 12 * cu
+                    // ── volume ── (glyphes exclusifs selon l'état réel mute)
+                    group { show: audio_muted == 1; GVolumeMuted(px0 + 34, py0 + 38, 0.62, ink, 85%, 0) }
+                    group { show: audio_muted == 0; GVolume(px0 + 34, py0 + 38, 0.62, ink, 85%, 0) }
+                    let tx0 = px0 + 60
+                    let tw = pw - 150
+                    box { from: tx0, py0 + 35; size: tw, 6; corner: 3; color: off; show: ctl_volume_writable == 1 }
+                    box { from: tx0, py0 + 35; size: tw * audio_pct / 100, 6; corner: 3; color: accent; show: ctl_volume_writable == 1 }
+                    text "{audio_pct}%" {
+                        at: px0 + pw - 56, py0 + 38
+                        anchor: center
+                        size: 10.5; weight: 500; color: ink
+                    }
+                    text "réglage indisponible" {
+                        at: tx0 + tw * 50%, py0 + 38
+                        anchor: center
+                        size: 9.5; weight: 400; color: off
+                        show: ctl_volume_writable == 0
+                    }
+                    zone box volume_hit {
+                        from: tx0 - 8, py0 + 20
+                        size: tw + 16, 36
+                        cursor: pointer
+                        label: "Volume"
+                        active: panel_controls == 1
+                        show: ctl_volume_writable == 1
+                    }
+                    on press volume_hit while ctl_volume_writable == 1 {
+                        emit volume_set((pointer.x - tx0) / tw * 100)
+                    }
+                    on press right volume_hit { }
+
+                    // ── luminosité ──
+                    GBrightness(px0 + 34, py0 + 82, bright_pct / 100, 0.62, ink, 85%, 0)
+                    let bx0c = px0 + 60
+                    let bw = pw - 150
+                    box { from: bx0c, py0 + 79; size: bw, 6; corner: 3; color: off; show: bright_present == 1 and ctl_bright_writable == 1 }
+                    box { from: bx0c, py0 + 79; size: bw * bright_pct / 100, 6; corner: 3; color: accent; show: bright_present == 1 and ctl_bright_writable == 1 }
+                    text "{bright_pct}%" {
+                        at: px0 + pw - 56, py0 + 82
+                        anchor: center
+                        size: 10.5; weight: 500; color: ink
+                        show: bright_present == 1
+                    }
+                    text "luminosité indisponible" {
+                        at: bx0c + bw * 50%, py0 + 82
+                        anchor: center
+                        size: 9.5; weight: 400; color: off
+                        show: bright_present == 0
+                    }
+                    zone box bright_hit {
+                        from: bx0c - 8, py0 + 64
+                        size: bw + 16, 36
+                        cursor: pointer
+                        label: "Luminosité"
+                        active: panel_controls == 1
+                        show: bright_present == 1 and ctl_bright_writable == 1
+                    }
+                    on press bright_hit while bright_present == 1 and ctl_bright_writable == 1 {
+                        emit bright_set((pointer.x - bx0c) / bw * 100)
+                    }
+                    on press right bright_hit { }
+
+                    // ── rangées lecture seule (valeurs RÉELLES) ──
+                    group { show: net_present == 1 and net_online == 1; GWifi(px0 + 34, py0 + 128, 0.58, ink, 80%, 0) }
+                    group { show: net_present == 1 and net_online == 0; GWifiOff(px0 + 34, py0 + 128, 0.58, off, 80%, 0) }
+                    text "Réseau" {
+                        at: px0 + 60, py0 + 128
+                        anchor: left center
+                        size: 10.5; weight: 450; color: ink
+                    }
+                    text "connecté" {
+                        at: px0 + pw - 56, py0 + 128
+                        anchor: center
+                        size: 9.5; weight: 400; color: mint
+                        show: net_present == 1 and net_online == 1
+                    }
+                    text "hors ligne" {
+                        at: px0 + pw - 56, py0 + 128
+                        anchor: center
+                        size: 9.5; weight: 400; color: off
+                        show: net_present == 1 and net_online == 0
+                    }
+                    text "indisponible" {
+                        at: px0 + pw - 56, py0 + 128
+                        anchor: center
+                        size: 9.5; weight: 400; color: off
+                        show: net_present == 0
+                    }
+                    text "Bluetooth" {
+                        at: px0 + 60, py0 + 156
+                        anchor: left center
+                        size: 10.5; weight: 450; color: ink
+                    }
+                    text "disponible" {
+                        at: px0 + pw - 56, py0 + 156
+                        anchor: center
+                        size: 9.5; weight: 400; color: mint
+                        show: bt_present == 1
+                    }
+                    text "indisponible" {
+                        at: px0 + pw - 56, py0 + 156
+                        anchor: center
+                        size: 9.5; weight: 400; color: off
+                        show: bt_present == 0
+                    }
+                    GBattery(px0 + 34, py0 + 184, bat_pct / 100, 0.58, ink, 80%, 0)
+                    text "Batterie {bat_pct}% · en charge" {
+                        at: px0 + 60, py0 + 184
+                        anchor: left center
+                        size: 10.5; weight: 450; color: ink
+                        show: bat_present == 1 and bat_charging == 1
+                    }
+                    text "Batterie {bat_pct}%" {
+                        at: px0 + 60, py0 + 184
+                        anchor: left center
+                        size: 10.5; weight: 450; color: ink
+                        show: bat_present == 1 and bat_charging == 0
+                    }
+                    text "batterie indisponible" {
+                        at: px0 + 60, py0 + 184
+                        anchor: left center
+                        size: 10.5; weight: 450; color: off
+                        show: bat_present == 0
+                    }
+                }
+            }
+        }
+
+        zone box hit_tiroir_c { from: px0, py0; size: pw, ph; cursor: pointer; label: "Panneau contrôles"; active: panel_controls == 1 }
+        on press right hit_tiroir_c { }
+    }
+}

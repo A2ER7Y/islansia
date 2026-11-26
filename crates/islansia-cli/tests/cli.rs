@@ -220,3 +220,158 @@ fn commande_inconnue_refusee() {
     assert!(sortie.stdout.is_empty());
     isolation.assert_aucune_ecriture();
 }
+
+// ── P3-6 (passe 46) : manifeste d'instance RuntimeInstance ──────────────────
+
+#[test]
+fn instance_write_ecrit_0600_et_pids_lit_la_vue_brute() {
+    let isolation = Isolation::new();
+    let sortie = isolation
+        .commande()
+        .args([
+            "instance",
+            "write",
+            "--launcher",
+            "launch",
+            "--scene",
+            "island.plm",
+            "--stem",
+            "island",
+            "--pleamar-pid",
+            "4242",
+            "--pleamar-start",
+            "999",
+            "--pleamar-at",
+            "1731590000123",
+            "--pleamar-binary",
+            "/bin/pleamar",
+            "--socket",
+            "/run/user/99/pleamar/island.sock",
+            "--pont-pid",
+            "4243",
+            "--pont-start",
+            "1000",
+            "--pont-at",
+            "1731590000456",
+            "--pont-binary",
+            "/bin/cava",
+            "--pont-cible",
+            "/data/colors.json",
+        ])
+        .env("WAYLAND_DISPLAY", "w-banc")
+        .output()
+        .unwrap();
+    assert_eq!(sortie.status.code(), Some(0), "{}", texte(&sortie.stderr));
+    let chemin = isolation.racine.path().join("state/islansia/instance.json");
+    assert!(chemin.is_file(), "manifeste non écrit");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&chemin).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "manifeste non privé");
+    }
+    let json: Value = serde_json::from_slice(&std::fs::read(&chemin).unwrap()).unwrap();
+    assert_eq!(json["format"], 1);
+    assert_eq!(json["launcher"], "launch");
+    assert_eq!(json["scene"], "island.plm");
+    assert_eq!(json["stem"], "island");
+    assert_eq!(json["pleamar"]["pid"], 4242);
+    assert_eq!(json["pleamar"]["start_ticks"], "999");
+    assert_eq!(
+        json["pleamar"]["started_at_unix_ms"].as_u64(),
+        Some(1_731_590_000_123)
+    );
+    assert_eq!(json["pleamar"]["binary"], "/bin/pleamar");
+    assert_eq!(json["pont"]["pid"], 4243);
+    assert_eq!(
+        json["pont"]["started_at_unix_ms"].as_u64(),
+        Some(1_731_590_000_456)
+    );
+    assert_eq!(json["pont"]["cible"], "/data/colors.json");
+    assert_eq!(json["generation_pointer"], "current.json");
+    assert_eq!(json["socket_ipc"], "/run/user/99/pleamar/island.sock");
+    assert_eq!(
+        json["environment"],
+        serde_json::json!({"WAYLAND_DISPLAY": "w-banc"})
+    );
+    // Vue brute pour la réconciliation : mêmes valeurs que le schéma.
+    let vue = isolation.executer(&["instance", "pids"]);
+    assert_eq!(vue.status.code(), Some(0));
+    assert_eq!(texte(&vue.stdout), "pleamar 4242 999\npont 4243 1000\n");
+    // L'identité relaie les valeurs du manifeste, jamais recalculées.
+    let json2: Value = serde_json::from_slice(&std::fs::read(&chemin).unwrap()).unwrap();
+    assert_eq!(json2["pleamar"]["pid"], 4242);
+}
+
+#[test]
+fn instance_pids_absent_sort_1_et_etats_incoherents_sont_refuses() {
+    let isolation = Isolation::new();
+    // Manifeste absent : pas de vue, exit 1, aucune sortie, aucune écriture.
+    let vue = isolation.executer(&["instance", "pids"]);
+    assert_eq!(vue.status.code(), Some(1), "{}", texte(&vue.stderr));
+    assert!(vue.stdout.is_empty());
+    isolation.assert_aucune_ecriture();
+    // Pont partiel : refus typé (jamais un manifeste à moitié écrit).
+    let sortie = isolation
+        .commande()
+        .args([
+            "instance",
+            "write",
+            "--launcher",
+            "launch",
+            "--scene",
+            "island.plm",
+            "--stem",
+            "island",
+            "--pleamar-pid",
+            "4242",
+            "--pleamar-start",
+            "999",
+            "--pleamar-at",
+            "1",
+            "--pleamar-binary",
+            "/bin/pleamar",
+            "--pont-pid",
+            "4243",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(sortie.status.code(), Some(2));
+    assert!(texte(&sortie.stderr).contains("islansia: "));
+    // Lanceur inconnu : refus typé.
+    let sortie = isolation
+        .commande()
+        .args([
+            "instance",
+            "write",
+            "--launcher",
+            "autre",
+            "--scene",
+            "island.plm",
+            "--stem",
+            "island",
+            "--pleamar-pid",
+            "4242",
+            "--pleamar-start",
+            "999",
+            "--pleamar-at",
+            "1",
+            "--pleamar-binary",
+            "/bin/pleamar",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(sortie.status.code(), Some(2));
+    // Manifeste illisible : exit 2, message sans chemin.
+    let dossier = isolation.racine.path().join("state/islansia");
+    std::fs::create_dir_all(&dossier).unwrap();
+    std::fs::write(dossier.join("instance.json"), "manifeste tronqué {").unwrap();
+    let vue = isolation.executer(&["instance", "pids"]);
+    assert_eq!(vue.status.code(), Some(2));
+    let erreur = texte(&vue.stderr);
+    assert!(erreur.contains("illisible"), "{erreur}");
+    assert!(
+        !erreur.contains(dossier.to_str().unwrap()),
+        "chemin exposé : {erreur}"
+    );
+}
