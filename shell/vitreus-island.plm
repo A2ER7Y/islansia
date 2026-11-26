@@ -193,6 +193,8 @@ scene VitreusIsland {
     // Glass-1 : verre piloté par le store partagé state/glass.json (omnitia / Paramètres)
     fact glass_tint = 22
     fact glass_rim_base = 10
+    // Glass-3 : intensité du verre = glass_mix (0 = transparent, 100 = plein verre)
+    fact glass_amount = 50
     fact spectrum_on = 1
     fact panel_variant_b = 0
     // Notifications (miroirs écrits par le Luau)
@@ -338,10 +340,13 @@ scene VitreusIsland {
     // ========================================================================
     body {
         color: panel
-        glass: 100%
+        glass: glass_amount * 1%
         lens: false
+        milk: 0%
+        highlight: 0%
+        mirror: 0%
         tint: glass_tint * 1%
-        rim: glass_rim_base * 1% + 14% * (beat / 100)
+        rim: glass_rim_base * 1% + 14% * (beat / 100) * (glass_amount / 100)
         shine: pointer
         shadow: 0, 7, 20, 24%, deep
         opacity: pill_op

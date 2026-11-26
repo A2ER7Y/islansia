@@ -284,11 +284,14 @@ local function apply_glass(data)
     local smoke = data.smoke
     if type(smoke) == "number" then
         smoke = math.max(0, math.min(1, smoke))
-        fact.glass_tint = clamp_pct(22 + 45 * smoke)
+        -- Glass-3 : le verre scale avec le % (0 = transparent, 1 = plein verre).
+        fact.glass_amount = clamp_pct(100 * smoke)
+        fact.glass_tint = clamp_pct(67 * smoke)
     end
     local rim = data.rim
     if type(rim) == "number" then
-        fact.glass_rim_base = clamp_pct(10 * math.max(0, rim))
+        -- Le rim blanc scale aussi avec le % (pas de contour sale au repos).
+        fact.glass_rim_base = clamp_pct(10 * math.max(0, rim) * (fact.glass_amount / 100))
     end
 end
 
