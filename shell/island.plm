@@ -145,12 +145,29 @@ scene Islansia {
     fact expanded = false
     fact settings_open = false
     fact mode = 0
+    // Lot 2 — panneau notifications : offset de pagination et compteur
+    // miroir (écrits par la logique), tuck du déployé/replié (spring).
+    fact notif_off = 0
+    fact notif_count = 0
+    prop panel_tuck = 0 ~calm
+    follow panel_tuck = if(mode == 2 and expanded, 1, 0)
     // Progression du morceau, 0..1, écrite par le Luau (§6) : ancre MPRIS +
     // horloge locale, donc elle avance même quand le lecteur ne signale rien.
     fact media_progress = 0
     // Pont Luau → scène : media.art est un TEXTE et les expressions de scène
     // ne comparent pas les textes — le Luau publie un booléen.
     fact has_art = false
+    // Réglages projetés (passe 21) : écrits par le Luau depuis la projection
+    // state/config.json du dossier files de la scène (voir la table de
+    // mapping dans island.luau). Défauts = défauts de IslansiaConfig
+    // (config.rs : opacity 0.50/0.80, reduced_motion false, spectrum true).
+    fact cfg_op_resting = 50
+    fact cfg_op_active = 80
+    fact spectrum_on = 1
+    // Motion réduit (passe 21) : le fait était comparé mais jamais défini —
+    // déclaré ici pour que le pont config puisse l'écrire (un écrit Luau sur
+    // un fait non déclaré est une erreur « no fact », logic_luau.rs:751).
+    fact motion.reduced = 0
     // Mode Appel (passe 15) : posé par la logique KDE Connect ; prioritaire
     // sur le mode courant (§6.4).
     fact call_active = false
@@ -174,6 +191,7 @@ scene Islansia {
     event dismiss_row ->
     event clear_notes ->
     event settings_launch ->
+    event panel_page ->
 
     // Props structurales animées
     prop panel_w_pct = 10% ~calm
@@ -285,7 +303,11 @@ scene Islansia {
     // wallpaper), et `glass` avec `lens: false` — le bending par screencopy
     // n'existe pas sous KWin (pas de wlr-screencopy), le flou est donc
     // délégué au compositeur, ce qui coûte moins (référence:604-615).
-    let island_op = if(expanded, 80%, 50%)
+    // Opacité pilotable par les réglages (passe 21) : cfg_op_active/cfg_op_resting
+    // sont des faits en % (0..100) écrits par le pont config du Luau ; la
+    // division /100 redonne la valeur opacité (0.80/0.50 par défaut). Un `let`
+    // qui lit un fait suit ce fait à chaque frame. Pas de `~calm` (opacité).
+    let island_op = if(expanded, cfg_op_active / 100, cfg_op_resting / 100)
     path {
         move tl_x + rt, 0
         line tr_x - rt, 0
@@ -359,55 +381,55 @@ scene Islansia {
     // x_start = edge_l(y) + sp_gap, poussent vers la droite. y(N) = sp_y0 + sp_span * N/7
     box { from: tl_x + sdx * (sp_y0 + sp_span * 0 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 0 / 7;
           size: sp_len * band_0 / 100 * bar_scale, sp_h; color: rgb(band_0_R, band_0_G, band_0_B);
-          opacity: 40% + band_0 * 0.6%; show: media.length > 0 }
+          opacity: 40% + band_0 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
     box { from: tl_x + sdx * (sp_y0 + sp_span * 1 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 1 / 7;
           size: sp_len * band_1 / 100 * bar_scale, sp_h; color: rgb(band_1_R, band_1_G, band_1_B);
-          opacity: 40% + band_1 * 0.6%; show: media.length > 0 }
+          opacity: 40% + band_1 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
     box { from: tl_x + sdx * (sp_y0 + sp_span * 2 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 2 / 7;
           size: sp_len * band_2 / 100 * bar_scale, sp_h; color: rgb(band_2_R, band_2_G, band_2_B);
-          opacity: 40% + band_2 * 0.6%; show: media.length > 0 }
+          opacity: 40% + band_2 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
     box { from: tl_x + sdx * (sp_y0 + sp_span * 3 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 3 / 7;
           size: sp_len * band_3 / 100 * bar_scale, sp_h; color: rgb(band_3_R, band_3_G, band_3_B);
-          opacity: 40% + band_3 * 0.6%; show: media.length > 0 }
+          opacity: 40% + band_3 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
     box { from: tl_x + sdx * (sp_y0 + sp_span * 4 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 4 / 7;
           size: sp_len * band_4 / 100 * bar_scale, sp_h; color: rgb(band_4_R, band_4_G, band_4_B);
-          opacity: 40% + band_4 * 0.6%; show: media.length > 0 }
+          opacity: 40% + band_4 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
     box { from: tl_x + sdx * (sp_y0 + sp_span * 5 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 5 / 7;
           size: sp_len * band_5 / 100 * bar_scale, sp_h; color: rgb(band_5_R, band_5_G, band_5_B);
-          opacity: 40% + band_5 * 0.6%; show: media.length > 0 }
+          opacity: 40% + band_5 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
     box { from: tl_x + sdx * (sp_y0 + sp_span * 6 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 6 / 7;
           size: sp_len * band_6 / 100 * bar_scale, sp_h; color: rgb(band_6_R, band_6_G, band_6_B);
-          opacity: 40% + band_6 * 0.6%; show: media.length > 0 }
+          opacity: 40% + band_6 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
     box { from: tl_x + sdx * (sp_y0 + sp_span * 7 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 7 / 7;
           size: sp_len * band_7 / 100 * bar_scale, sp_h; color: rgb(band_7_R, band_7_G, band_7_B);
-          opacity: 40% + band_7 * 0.6%; show: media.length > 0 }
+          opacity: 40% + band_7 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
 
     // Pointe droite — 8 barres ancrées sur le bord oblique droit edge_r(y) = tr_x - sdx*y/panel_h_px.
     // x_end = edge_r(y) - sp_gap, poussent vers la gauche.
     box { from: tr_x - sdx * (sp_y0 + sp_span * 0 / 7) / panel_h_px - sp_gap - sp_len * band_8 / 100 * bar_scale, sp_y0 + sp_span * 0 / 7;
           size: sp_len * band_8 / 100 * bar_scale, sp_h; color: rgb(band_8_R, band_8_G, band_8_B);
-          opacity: 40% + band_8 * 0.6%; show: media.length > 0 }
+          opacity: 40% + band_8 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
     box { from: tr_x - sdx * (sp_y0 + sp_span * 1 / 7) / panel_h_px - sp_gap - sp_len * band_9 / 100 * bar_scale, sp_y0 + sp_span * 1 / 7;
           size: sp_len * band_9 / 100 * bar_scale, sp_h; color: rgb(band_9_R, band_9_G, band_9_B);
-          opacity: 40% + band_9 * 0.6%; show: media.length > 0 }
+          opacity: 40% + band_9 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
     box { from: tr_x - sdx * (sp_y0 + sp_span * 2 / 7) / panel_h_px - sp_gap - sp_len * band_10 / 100 * bar_scale, sp_y0 + sp_span * 2 / 7;
           size: sp_len * band_10 / 100 * bar_scale, sp_h; color: rgb(band_10_R, band_10_G, band_10_B);
-          opacity: 40% + band_10 * 0.6%; show: media.length > 0 }
+          opacity: 40% + band_10 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
     box { from: tr_x - sdx * (sp_y0 + sp_span * 3 / 7) / panel_h_px - sp_gap - sp_len * band_11 / 100 * bar_scale, sp_y0 + sp_span * 3 / 7;
           size: sp_len * band_11 / 100 * bar_scale, sp_h; color: rgb(band_11_R, band_11_G, band_11_B);
-          opacity: 40% + band_11 * 0.6%; show: media.length > 0 }
+          opacity: 40% + band_11 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
     box { from: tr_x - sdx * (sp_y0 + sp_span * 4 / 7) / panel_h_px - sp_gap - sp_len * band_12 / 100 * bar_scale, sp_y0 + sp_span * 4 / 7;
           size: sp_len * band_12 / 100 * bar_scale, sp_h; color: rgb(band_12_R, band_12_G, band_12_B);
-          opacity: 40% + band_12 * 0.6%; show: media.length > 0 }
+          opacity: 40% + band_12 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
     box { from: tr_x - sdx * (sp_y0 + sp_span * 5 / 7) / panel_h_px - sp_gap - sp_len * band_13 / 100 * bar_scale, sp_y0 + sp_span * 5 / 7;
           size: sp_len * band_13 / 100 * bar_scale, sp_h; color: rgb(band_13_R, band_13_G, band_13_B);
-          opacity: 40% + band_13 * 0.6%; show: media.length > 0 }
+          opacity: 40% + band_13 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
     box { from: tr_x - sdx * (sp_y0 + sp_span * 6 / 7) / panel_h_px - sp_gap - sp_len * band_14 / 100 * bar_scale, sp_y0 + sp_span * 6 / 7;
           size: sp_len * band_14 / 100 * bar_scale, sp_h; color: rgb(band_14_R, band_14_G, band_14_B);
-          opacity: 40% + band_14 * 0.6%; show: media.length > 0 }
+          opacity: 40% + band_14 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
     box { from: tr_x - sdx * (sp_y0 + sp_span * 7 / 7) / panel_h_px - sp_gap - sp_len * band_15 / 100 * bar_scale, sp_y0 + sp_span * 7 / 7;
           size: sp_len * band_15 / 100 * bar_scale, sp_h; color: rgb(band_15_R, band_15_G, band_15_B);
-          opacity: 40% + band_15 * 0.6%; show: media.length > 0 }
+          opacity: 40% + band_15 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
 
     // ====================================================================
     // Pochette (passe 15 — lecteur complet) : mode 1 étendu, contre le bord
@@ -525,11 +547,24 @@ scene Islansia {
     on press hit_milieu_2 { toggle expanded }
     on press hit_milieu_3 { toggle expanded }
     on press hit_bas      { toggle expanded }
-    on scroll hit_haut     { emit mode_step(wheel) }
-    on scroll hit_milieu_1 { emit mode_step(wheel) }
-    on scroll hit_milieu_2 { emit mode_step(wheel) }
-    on scroll hit_milieu_3 { emit mode_step(wheel) }
-    on scroll hit_bas      { emit mode_step(wheel) }
+    // Lot 2 — la molette sur l'île (surface PRINCIPALE) pilote la pagination
+    // du panneau ouvert. Limite épinglée au pin (banc-scroll, 2026-11-15) :
+    // le wheel injecté ne délivre PAS sur une surface nommée secondaire
+    // (3 crans à (960,150) dans hit_panneau → 0 incrément) — la molette sur
+    // le CORPS du panneau ne roule donc pas ; seule l'île roule.
+    on scroll hit_haut     while mode == 2 and expanded { emit panel_page(wheel) }
+    on scroll hit_milieu_1 while mode == 2 and expanded { emit panel_page(wheel) }
+    on scroll hit_milieu_2 while mode == 2 and expanded { emit panel_page(wheel) }
+    on scroll hit_milieu_3 while mode == 2 and expanded { emit panel_page(wheel) }
+    on scroll hit_bas      while mode == 2 and expanded { emit panel_page(wheel) }
+    // Les règles mode_step portent l'exclusion du mode 2 étendu : là, la
+    // molette pagine le panneau (règles ci-dessus) et ne change plus de
+    // mode — sinon chaque cran ferait quitter le panneau ouvert.
+    on scroll hit_haut     while not (mode == 2 and expanded) { emit mode_step(wheel) }
+    on scroll hit_milieu_1 while not (mode == 2 and expanded) { emit mode_step(wheel) }
+    on scroll hit_milieu_2 while not (mode == 2 and expanded) { emit mode_step(wheel) }
+    on scroll hit_milieu_3 while not (mode == 2 and expanded) { emit mode_step(wheel) }
+    on scroll hit_bas      while not (mode == 2 and expanded) { emit mode_step(wheel) }
     // Clic droit : AUCUNE action (consigne utilisateur). Corps vide volontaire :
     // la seule présence d'UNE règle `press right` pose `right_click_quits=false`
     // pour toute la scène (compiler.rs:7629 ; doc 11-language-reference.md:1552).
@@ -602,6 +637,20 @@ scene Islansia {
     fact title_w_px = 0
     fact title_clip_px = 0
     fact title_fade_px = 0
+    // PASSE 49 (P3-9) — SOURCE CANONIQUE DU SPAN : une seule formule, ici dans
+    // la scène (`title_span` plus bas, mesure exacte du rendu). Le Luau LIT
+    // `title_span_px` et ne recalcule plus l'addition (la double formule
+    // divergeait silencieusement si l'un des deux côtés changeait : 94.15 px/s
+    // rendus mesurés pour une scène *6 contre un Luau *4 — sonde P2).
+    // `title_span_req` est le pont de REQUÊTE : au chargement à chaud, les
+    // règles `on change` ne tirent pas (mesuré passe 14) et un fact nouveau
+    // resterait à 0 jusqu'au prochain changement de texte ou de fenêtre ; le
+    // Luau bascule `title_span_req` quand le span lui manque et la règle
+    // ci-dessous republie (sonde P1 : une règle `on change` tire bien sur une
+    // écriture de fact venant du Luau, et le corps de règle lit le let
+    // `title_span`, mesure comprise).
+    fact title_span_px = 0
+    fact title_span_req = 0
     // Largeur disponible au y du titre. LET et non prop : une prop partait de 0
     // et grandissait en ressort, donc la fenêtre du titre se rejouait à chaque
     // changement d'état ou de mode (ouverture visible). Un let suit
@@ -673,10 +722,23 @@ scene Islansia {
     // domine : fade constant tant que win < 256 px à 1920), sa règle propre
     // ne tirerait jamais — il est publié par la règle de la fenêtre, dont
     // il ne dépend que (win et screen.width : fade change ⟺ win change).
-    // Le Luau calcule ensuite span = texte + fenêtre + 4×fondu, identique
-    // au `title_span` du dessous.
-    on change title_w.width { title_w_px = title_w.width }
-    on change title_win_w { title_clip_px = title_win_w; title_fade_px = title_fade }
+    // PASSE 49 (P3-9) — le Luau ne calcule PLUS le span : il lit le fact
+    // `title_span_px` publié par les règles ci-dessous (une seule formule,
+    // le `title_span` du dessus ; l'ancienne recopie de l'addition côté Luau
+    // était la double source de vérité supprimée par cette passe).
+    // PASSE 49 (P3-9) — le SPAN est publié avec les composantes : chaque règle
+    // publie `title_span_px = title_span`, chaîne directe de son propre
+    // déclencheur (le span contient à la fois la mesure `title_w.width` et le
+    // let `title_win_w`/`title_fade` — un changement de l'un OU de l'autre
+    // republie donc le span entier). Le Luau lit ce fact : UNE seule formule.
+    on change title_w.width { title_w_px = title_w.width; title_span_px = title_span }
+    on change title_win_w { title_clip_px = title_win_w; title_fade_px = title_fade; title_span_px = title_span }
+    // Pont de REQUÊTE (passe 49) : au chargement à chaud rien ne republie
+    // (piège (1) ci-dessus) — si le Luau trouve `title_span_px` à 0 alors que
+    // le titre déborde, il bascule `title_span_req` et cette règle republie
+    // le span (mesuré sonde P1 : une règle `on change` tire sur une écriture
+    // de fact venant du Luau ; le corps de règle lit le let `title_span`).
+    on change title_span_req { title_span_px = title_span }
 
     // --- Mode Horloge (mode 0) ---
     text clock.time {
@@ -869,60 +931,16 @@ scene Islansia {
         anchor: center; size: screen.width * 0.7%
         weight: 500; color: ink; show: mode == 2 and not expanded
     }
-    // Compteur compact : `{notes.count}` = records dans le modèle (borné à
-    // max 10), `notes.total` = reçus (référence:313). État vide seulement :
-    // sinon il se superpose aux lignes (constaté en capture, passe 15).
+    // Compteur : `{notes.count}` = records dans le modèle (borné à max 10),
+    // `notes.total` = reçus (référence:313). Lot 2 : la liste détaillée vit
+    // dans la surface panel_notifications (en fin de scène) — le trapèze
+    // garde le total, compact et étendu.
     text "{notes.count} notifications" {
         at: screen.width * 50%, panel_h_px * 50%
         anchor: center; size: screen.width * 0.55%
-        weight: 450; color: subdued; show: mode == 2 and expanded and notes.count == 0
+        weight: 450; color: subdued; show: mode == 2
     }
-    // Lignes : une par record, position par `n.index` (référence:1300).
-    // Limitation assumée : un libellé très long peut déborder du trapèze
-    // (pas de fenêtre par ligne comme le titre du lecteur).
-    for n in notes {
-        text "{n.app} · {n.title}" {
-            at: screen.width * 50%, panel_h_px * (26% + n.index * 15%)
-            anchor: center; lines: 1
-            size: screen.width * 0.55%; weight: 450; color: ink
-            show: mode == 2 and expanded and n.index < 4
-        }
-    }
-    // Croix de dismiss par ligne (dessinée : deux boxes pivotées, aucune
-    // dépendance de police) + zone press → dismiss_row(i).
-    let dis_x = tr_x - sdx * (panel_h_px * 26%) / panel_h_px - screen.width * 1.4%
-    let dis_step = panel_h_px * 15%
-    let dis_sz = screen.width * 0.42%
-    box { from: dis_x - dis_sz * 50%, panel_h_px * 26% - dis_sz * 50%; size: dis_sz, screen.width * 0.05%; rotate: 45deg; color: subdued; show: mode == 2 and expanded and notes.count > 0 }
-    box { from: dis_x - dis_sz * 50%, panel_h_px * 26% - dis_sz * 50%; size: dis_sz, screen.width * 0.05%; rotate: -45deg; color: subdued; show: mode == 2 and expanded and notes.count > 0 }
-    box { from: dis_x - dis_sz * 50%, panel_h_px * 26% + dis_step - dis_sz * 50%; size: dis_sz, screen.width * 0.05%; rotate: 45deg; color: subdued; show: mode == 2 and expanded and notes.count > 1 }
-    box { from: dis_x - dis_sz * 50%, panel_h_px * 26% + dis_step - dis_sz * 50%; size: dis_sz, screen.width * 0.05%; rotate: -45deg; color: subdued; show: mode == 2 and expanded and notes.count > 1 }
-    box { from: dis_x - dis_sz * 50%, panel_h_px * 26% + dis_step * 2 - dis_sz * 50%; size: dis_sz, screen.width * 0.05%; rotate: 45deg; color: subdued; show: mode == 2 and expanded and notes.count > 2 }
-    box { from: dis_x - dis_sz * 50%, panel_h_px * 26% + dis_step * 2 - dis_sz * 50%; size: dis_sz, screen.width * 0.05%; rotate: -45deg; color: subdued; show: mode == 2 and expanded and notes.count > 2 }
-    box { from: dis_x - dis_sz * 50%, panel_h_px * 26% + dis_step * 3 - dis_sz * 50%; size: dis_sz, screen.width * 0.05%; rotate: 45deg; color: subdued; show: mode == 2 and expanded and notes.count > 3 }
-    box { from: dis_x - dis_sz * 50%, panel_h_px * 26% + dis_step * 3 - dis_sz * 50%; size: dis_sz, screen.width * 0.05%; rotate: -45deg; color: subdued; show: mode == 2 and expanded and notes.count > 3 }
-    zone box dismiss_0 { from: dis_x - dis_sz, panel_h_px * 26% - dis_sz; size: dis_sz * 2, dis_sz * 2; cursor: pointer; label: "Effacer cette notification"; show: mode == 2 and expanded and notes.count > 0 }
-    zone box dismiss_1 { from: dis_x - dis_sz, panel_h_px * 26% + dis_step - dis_sz; size: dis_sz * 2, dis_sz * 2; cursor: pointer; label: "Effacer cette notification"; show: mode == 2 and expanded and notes.count > 1 }
-    zone box dismiss_2 { from: dis_x - dis_sz, panel_h_px * 26% + dis_step * 2 - dis_sz; size: dis_sz * 2, dis_sz * 2; cursor: pointer; label: "Effacer cette notification"; show: mode == 2 and expanded and notes.count > 2 }
-    zone box dismiss_3 { from: dis_x - dis_sz, panel_h_px * 26% + dis_step * 3 - dis_sz; size: dis_sz * 2, dis_sz * 2; cursor: pointer; label: "Effacer cette notification"; show: mode == 2 and expanded and notes.count > 3 }
-    on press dismiss_0 while mode == 2 and expanded { emit dismiss_row(0) }
-    on press dismiss_1 while mode == 2 and expanded { emit dismiss_row(1) }
-    on press dismiss_2 while mode == 2 and expanded { emit dismiss_row(2) }
-    on press dismiss_3 while mode == 2 and expanded { emit dismiss_row(3) }
-    // Tout effacer — en tête, à droite.
-    text "Tout effacer" {
-        at: tr_x - sdx * (panel_h_px * 14%) / panel_h_px - screen.width * 2.2%, panel_h_px * 14%
-        anchor: center; size: screen.width * 0.45%
-        weight: 450; color: subdued; show: mode == 2 and expanded and notes.count > 0
-    }
-    zone box clear_btn {
-        from: tr_x - sdx * (panel_h_px * 14%) / panel_h_px - screen.width * 4.2%, panel_h_px * 14% - screen.width * 0.42%
-        size: screen.width * 3.6%, screen.width * 0.94%
-        cursor: pointer
-        label: "Tout effacer"
-        show: mode == 2 and expanded and notes.count > 0
-    }
-    on press clear_btn while mode == 2 and expanded { emit clear_notes }
+
     // Icônes des applications qui ont noté — mode horloge compact (spec
     // §6.5 : icônes max 10 puis … ; 4 tiennent dans la capsule 10 %).
     for m in notes {
@@ -948,6 +966,14 @@ scene Islansia {
         at: screen.width * 50%, panel_h_px * 50%
         anchor: center; size: screen.width * 0.7%
         weight: 500; color: ink; show: mode == 3 and not call_active and not call_ringing
+    }
+    // Passe 30 — le repli minuterie (4 min) est ANNONCÉ, jamais silencieux :
+    // sans signal D-Bus de fin (raccroché d'un appel répondu), l'île quitte
+    // le mode appel d'elle-même après 4 min (island.luau, call_ended).
+    text "retour auto 4 min" {
+        at: screen.width * 50%, panel_h_px * 50% + panel_h_px * 22%
+        anchor: center; size: screen.width * 0.45%
+        weight: 400; color: subdued; show: mode == 3 and call_active
     }
 
     // Bouton Paramètres — flanc droit de la capsule (§7.1 : la capsule est
@@ -975,4 +1001,100 @@ scene Islansia {
     on press settings_btn while expanded { emit settings_launch }
     on key Escape         { expanded = false }
     on safe_mode          { expanded = false; settings_open = false; mode = 0 }
+
+    // ====================================================================
+    // PANNEAU NOTIFICATIONS (lot 2) — surface dédiée ouverte en mode 2
+    // étendu ; mécanisme clip/mix de la sonde validée (série replay,
+    // 84/84). Le fond démarre sous le bas de l'île (y = 44) : deux
+    // surfaces distinctes, aucune peinture sous l'île, z-order sans
+    // conséquence. `open:` suit le tuck — la surface se ferme une fois le
+    // repli fini (référence:281-283), jamais avant.
+    // Les surfaces partagent les facts/props/models/rules de la scène
+    // (référence:281) : notes, notif_off, dismiss_row, clear_notes.
+    // ====================================================================
+    surface panel_notifications {
+        size: full, 360
+        anchor: top
+        margin: 0
+        reserve: 0
+        screens: each
+        open: panel_tuck > 0.01
+
+        let pw = screen.width * 30%
+        let ph = 256
+        let pr2 = 20
+        // Les let de la scène racine ne sont pas visibles depuis une surface
+        // nommée (mesuré --check lot 2) — la surface redéclare ses bases.
+        let iw = screen.width * 10%
+        let rt = screen.width * 0.42%
+        let cw = iw + (pw - iw) * panel_tuck
+        let chp = ph * panel_tuck
+        let cx0 = screen.width * 50% - cw / 2
+        let cr = rt + (pr2 - rt) * panel_tuck
+        let dis_x = screen.width * 50% + pw / 2 - 40
+        let dis_sz = 7
+
+        group {
+            opacity: panel_tuck
+            clip inset 2 box { at: cx0 + cw / 2, 44 + chp / 2; size: cw, chp; corner: cr }
+
+            box { from: cx0, 44; size: cw, chp; corner: pr2; color: #10151b; opacity: 85%; glass: 100%; lens: false; shine: pointer; highlight: 55% }
+
+            text "Notifications" {
+                at: screen.width * 50%, 62
+                anchor: center
+                size: screen.width * 0.8%
+                weight: 600
+                color: #f5f7f5
+            }
+
+            text "Aucune notification" {
+                at: screen.width * 50%, 150
+                anchor: center
+                size: screen.width * 0.65%
+                weight: 450
+                color: #c2c7cc
+                show: notes.count == 0
+            }
+
+            for n in notes {
+                text "{n.app} · {n.title}" {
+                    at: screen.width * 50% - pw / 2 + 24, 94 + (n.index - notif_off) * 34
+                    anchor: left center
+                    size: screen.width * 0.7%
+                    weight: 450
+                    color: #f5f7f5
+                    width: pw - 96
+                    lines: 1
+                    show: n.index >= notif_off and n.index < notif_off + 5
+                }
+            }
+
+            repeat k in 0..5 {
+                box { from: dis_x - dis_sz, (94 + (k - notif_off) * 34) - 1; size: dis_sz * 2, 2; rotate: 45deg; color: #c2c7cc; show: notes.count > notif_off + k }
+                box { from: dis_x - dis_sz, (94 + (k - notif_off) * 34) - 1; size: dis_sz * 2, 2; rotate: -45deg; color: #c2c7cc; show: notes.count > notif_off + k }
+            }
+
+            text "Tout effacer" {
+                at: screen.width * 50%, 268
+                anchor: center
+                size: screen.width * 0.65%
+                weight: 500
+                color: #9ed6bd
+                show: notes.count > 0
+            }
+        }
+
+        // Lot 2 : la molette sur le CORPS du panneau ne délivre pas au pin
+        // (scroll sur surface secondaire non routé — mesuré, banc-scroll) ;
+        // la pagination roule sur les tranches de l'ÎLE (voir règles
+        // `on scroll hit_*` de la surface principale) — aucune règle morte ici.
+        zone box hit_panneau { from: screen.width * 50% - pw / 2, 44; size: pw, ph; cursor: pointer; label: "Panneau notifications"; active: mode == 2 and expanded }
+        zone box hit_effacer { from: screen.width * 50% - 70, 254; size: 140, 26; cursor: pointer; label: "Tout effacer"; active: mode == 2 and expanded; show: notes.count > 0 }
+        repeat k in 0..5 {
+            zone box dismiss.$k { from: dis_x - 14, (94 + (k - notif_off) * 34) - 14; size: 28, 28; cursor: pointer; label: "Effacer cette notification"; active: mode == 2 and expanded; show: notes.count > notif_off + k }
+            on press dismiss.$k { emit dismiss_row(k) }
+        }
+        on press hit_effacer { emit clear_notes }
+    }
 }

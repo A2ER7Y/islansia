@@ -1,0 +1,185 @@
+// Panneau notifications — lot 1 (tranche Vitreus) : naît de l'île, se
+// déploie en continu (clip/mix), se replie vers elle. Verre sobre SANS
+// lens ni WGSL — tint + lumière de bord (shine), flou délégué au
+// compositeur (ext-background-effect, KWin). La variante B (lens = image
+// + passes WGSL blur.wgsl) est validée en banc uniquement et reste au
+// dossier durable (~/Téléchargements/islansia-sonde-tranche1) — lot 3.
+//
+// STATUT HONNÊTE : scène AUTONOME de démonstration, copie conforme de la
+// sonde validée (série replay 2026-11-15, 84/84 assertions A+B). Elle n'est
+// PAS branchée au chemin de lancement officiel et ne remplace aucune partie
+// de island.plm ; le raccordement à l'île réelle est le lot 2 (décision
+// Master). Harnais : scripts/test_panel_notifs.sh (banc : bus privé custom,
+// KWin virtuel, XDG sandboxés — jamais la session réelle).
+//
+// Primitives citées au pin 0.4.31 :
+//   clip inset n box { at; size; corner }  — 11-language-reference.md:836
+//     (« clips everything that comes after, to the end of its group »),
+//     imbrication Vitreus pages/panel_frame.plm:3-12 ;
+//   for n in notes + n.index — island.plm:925 ; repeat k in 0..5 —
+//     vocabulary.rs:96 ; zone active:/show: — island.plm:946 ;
+//   glass: 100% + lens: false sur path — island.plm (passe 15) ;
+//   shine: pointer — référence:655 (lumière au pointeur, pas de lens requis).
+//
+// Banc = scripts/test_panel_notifs.sh UNIQUEMENT (surface 360 px ≠ île).
+
+scene PanelNotifs {
+    surface {
+        size: full, 360
+        anchor: top
+        margin: 0
+        reserve: 0
+        screens: each
+    }
+
+    permissions { services: "notifications.*" }
+
+    // Slot LISTENER unique : PAS de `service notifications` déclaré ici —
+    // le sys.watch du Luau remplit le modèle (island.plm:51-55, motif passe 15).
+    model notes max 10 { id: number; app: text; title: text; body: text; urgency: number; icon: image 12, 12 }
+
+    event dismiss_row ->
+    event panel_page ->
+    event clear_notes ->
+
+    fact panel_open = 0
+    fact notif_off = 0
+    fact notif_watch_ok = 0
+    fact notif_count = 0
+
+    // Ressort du déploiement : la SEULE animation structurelle (discipline
+    // island : pas de ~calm sur les opacités).
+    prop pk = 0 ~calm
+    follow pk = if(panel_open, 1, 0)
+
+    // --- Géométrie (recette island.plm:259-268, île figée compacte) ---
+    let ih = 44
+    let rt = screen.width * 0.42%
+    let rb = screen.width * 0.63%
+    let sdx = screen.width * 2%
+    let sL = sqrt(sdx * sdx + ih * ih)
+    let ux = sdx / sL
+    let uy = ih / sL
+    let iw = screen.width * 10%
+    let tl_x = screen.width * 50% - iw / 2
+    let tr_x = screen.width * 50% + iw / 2
+    let bl_x = tl_x + sdx
+    let br_x = tr_x - sdx
+    // Panneau déployé : 30 % de large, 300 px de haut, sous l'île.
+    let pw = screen.width * 30%
+    let ph = 300
+    let pr = 20
+    let dis_x = screen.width * 50% + pw / 2 - 40
+    let dis_sz = 7
+
+    // Le let qui lit le prop suit à chaque frame (mesuré au pin) : la
+    // boîte de clip morphe de l'île (replié) au panneau (déployé).
+    let cw = iw + (pw - iw) * pk
+    let ch = ih + (ph - ih) * pk
+    let cx0 = screen.width * 50% - cw / 2
+    let cr = rt + (pr - rt) * pk
+
+    let island_op = if(panel_open, 80%, 50%)
+
+    // ====================================================================
+    // PANNEAU (peint AVANT l'île : ordre de rendu = ordre d'écriture,
+    // référence:209 — l'île recouvre le haut du panneau : il en « naît »).
+    // Le clip morphe est le mécanisme caractéristique : à pk=0 le clip est
+    // la bbox de l'île (rien ne dépasse), à pk=1 c'est le panneau entier.
+    // ====================================================================
+    group {
+        opacity: pk
+        clip inset 2 box { at: cx0 + cw / 2, ch / 2; size: cw, ch; corner: cr }
+
+        box { from: cx0, 0; size: cw, ch; corner: cr; color: #10151b; opacity: 85%; glass: 100%; lens: false; shine: pointer; highlight: 55% }
+
+        text "Notifications" {
+            at: screen.width * 50%, 62
+            anchor: center
+            size: screen.width * 0.8%
+            weight: 600
+            color: #f5f7f5
+        }
+
+        text "Aucune notification" {
+            at: screen.width * 50%, 150
+            anchor: center
+            size: screen.width * 0.65%
+            weight: 450
+            color: #c2c7cc
+            show: notif_watch_ok == 1 and notes.count == 0
+        }
+        text "service notifications indisponible" {
+            at: screen.width * 50%, 150
+            anchor: center
+            size: screen.width * 0.65%
+            weight: 450
+            color: #c2c7cc
+            show: notif_watch_ok == 0
+        }
+
+        for n in notes {
+            text "{n.app} · {n.title}" {
+                at: screen.width * 50% - pw / 2 + 24, 94 + (n.index - notif_off) * 34
+                anchor: left center
+                size: screen.width * 0.7%
+                weight: 450
+                color: #f5f7f5
+                width: pw - 96
+                lines: 1
+                show: n.index >= notif_off and n.index < notif_off + 5
+            }
+        }
+
+        repeat k in 0..5 {
+            box { from: dis_x - dis_sz, (94 + (k - notif_off) * 34) - 1; size: dis_sz * 2, 2; rotate: 45deg; color: #c2c7cc; show: notes.count > notif_off + k }
+            box { from: dis_x - dis_sz, (94 + (k - notif_off) * 34) - 1; size: dis_sz * 2, 2; rotate: -45deg; color: #c2c7cc; show: notes.count > notif_off + k }
+        }
+
+        text "Tout effacer" {
+            at: screen.width * 50%, 268
+            anchor: center
+            size: screen.width * 0.65%
+            weight: 500
+            color: #9ed6bd
+            show: notes.count > 0
+        }
+    }
+
+    // ====================================================================
+    // ÎLE (trapèze compact, recette island.plm) — peinte APRÈS le panneau.
+    // ====================================================================
+    path {
+        move tl_x + rt, 0
+        line tr_x - rt, 0
+        curve tr_x - rt * ux, rt * uy via tr_x, 0
+        line br_x + rb * ux, ih - rb * uy
+        curve br_x - rb, ih via br_x, ih
+        line bl_x + rb, ih
+        curve bl_x - rb * ux, ih - rb * uy via bl_x, ih
+        line tl_x + rt * ux, rt * uy
+        curve tl_x + rt, 0 via tl_x, 0
+        close
+        color: #15181d
+        opacity: island_op
+        glass: 100%
+        lens: false
+        shine: pointer
+        highlight: 50%
+    }
+
+    // ====================================================================
+    // ZONES + RÈGLES (hors groupe : portée de règle sûre ; les zones ne
+    // sont pas peintes — le clip ne les concerne pas).
+    // ====================================================================
+    zone box hit_island { from: tl_x, 0; size: iw, ih; cursor: pointer; label: "Ouvrir ou replier le panneau" }
+    zone box hit_panneau { from: screen.width * 50% - pw / 2, ih; size: pw, ph - ih; cursor: pointer; label: "Panneau notifications"; active: panel_open }
+    zone box hit_effacer { from: screen.width * 50% - 70, 254; size: 140, 26; cursor: pointer; label: "Tout effacer"; active: panel_open; show: notes.count > 0 }
+    repeat k in 0..5 {
+        zone box dismiss.$k { from: dis_x - 14, (94 + (k - notif_off) * 34) - 14; size: 28, 28; cursor: pointer; label: "Effacer cette notification"; active: panel_open; show: notes.count > notif_off + k }
+        on press dismiss.$k { emit dismiss_row(k) }
+    }
+    on press hit_island { toggle panel_open }
+    on scroll hit_panneau { emit panel_page(wheel) }
+    on press hit_effacer { emit clear_notes }
+}
