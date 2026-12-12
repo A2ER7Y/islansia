@@ -13,10 +13,20 @@ scene IslansiaIsland {
         screens: "DP-2"            // #55 : l'île choisit son écran explicitement par nom
     }
 
-    permissions { services: "clock", "files", "media", "media.*", "audio", "audio.*", "notifications", "notifications.*"; run: "/home/a2er7y/.local/bin/settia" }   // clock = heure ; files = persistance ; media = lecteur (L1) ; audio = mixeur (déclaré, UI au lot 2) ; notifications = centre de l'île (10 + « … ») ; run = le bouton réglages lance settia — symlink sans espace (la déclaration run tokenise sur les espaces ; un chemin avec espace est indéclarable, même entre guillemets : le token garde les quotes)
+    permissions { services: "clock", "files", "media", "media.*", "audio", "audio.*", "notifications", "notifications.*", "video", "video.*"; run: "/home/a2er7y/.local/bin/settia" }   // clock = heure ; files = persistance ; media = lecteur (L1) ; audio = mixeur (déclaré, UI au lot 2) ; notifications = centre de l'île (10 + « … ») ; video = wallpaper vidéo (couche 1) ; run = le bouton réglages lance settia — symlink sans espace (la déclaration run tokenise sur les espaces ; un chemin avec espace est indéclarable, même entre guillemets : le token garde les quotes)
     service clock as now { time: text; date: text }
     service media as mp { playing: bool; title: text; artist: text; album: text; length: number; position: number; rate: number; can_seek: bool }
     service audio as snd { volume: number; muted: bool }
+
+    // ── Wallpaper (couche 1 du shell plein écran — le shell « prend le dessus ») ──
+    // skwd-wall choisit (sélecteur lancé depuis settia), son démon persiste la
+    // sélection dans ~/.cache/skwd-wall-v2/last-wallpaper.json ; la logique lit ce
+    // fichier et pilote wp/wp_vid. Sans fichier : wp_kind = aucun → rien de peint,
+    // le bureau KDE reste visible (état actuel). « we »/« playlist » : v1 ignorés.
+    fact wp_kind: aucun | statique | video = aucun
+    model wp max 1 { shot: image 2560, 1440 }   // 1 record : champ image = chemin absolu posé par la logique (réf. §types ; le dessin passe par for, pattern documenté)
+    service video as wpv { picture: text; playing: bool }
+    image wp_vid = from wpv.picture, 2560, 1440
 
     // ── mode Lecteur (L1) ──
     event media_prev ->
@@ -78,6 +88,14 @@ scene IslansiaIsland {
     let sx = min(max(cursor.x, cx - w / 2), cx + w / 2)
     let sy = min(max(cursor.y, cy - h / 2), cy + h / 2)
     prop prox  = 0 ~quick         // spring léger : le spot fond au lieu de clignoter
+
+    // ── couche 1 : le wallpaper, peint EN PREMIER (derrière tout) — masque le
+    // bureau KDE quand une sélection skwd-wall existe (fit: cover = couvre sans
+    // déformer). Sans sélection : rien, la surface reste transparente. ──
+    for w in wp {
+        image w.shot { at: 0, 0; size: screen.width, sh; fit: cover; show: wp_kind == statique }
+    }
+    image wp_vid { at: 0, 0; size: screen.width, sh; fit: cover; show: wp_kind == video }
 
     // ── zone invisible bulle + halo : la région interactive qui garde le tracking
     // du curseur dans tout le rayon ; déclarée AVANT la bulle = en dessous (clic

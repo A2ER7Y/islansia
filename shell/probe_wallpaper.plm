@@ -1,0 +1,15 @@
+// probe_wallpaper.plm — isole la couche wallpaper : modèle image 2560×1440 + for.
+// Usage : pleamar --scene probe_wallpaper.plm --no-hud --seconds 6 --record wp_kind
+scene ProbeWallpaper {
+    surface { size: full, full; anchor: top; level: top; rate: 60; screens: "DP-2" }
+    permissions { services: "files" }
+
+    fact wp_kind: aucun | statique = aucun
+    model wp max 1 { shot: image 2560, 1440 }
+
+    let sh = 1440
+    for w in wp {
+        image w.shot { at: 0, 0; size: screen.width, sh; fit: cover; show: wp_kind == statique }
+    }
+    text "probe wallpaper {wp_kind}" { at: 20, 20; size: 12; color: #ffffff }
+}

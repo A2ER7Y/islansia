@@ -26,6 +26,12 @@ mkdir -p "$DATA_DIR" "$CFG_DIR"
 [ -f "$CFG" ] || printf '{"blur_mix":0,"halo":40,"shape_rest":0,"shape_dev":6,"attached_rest":false,"attached_dev":false,"smooth":40,"notif_backend":false}\n' > "$CFG"
 ln -sfn "$CFG" "$DATA_DIR/settings.json"
 
+# Sélection wallpaper skwd-wall → visible dans le dossier de la scène (même recette
+# symlink que settings.json ; la cible n'existe qu'après un premier choix skwd-wall).
+SKWD_CACHE="$HOME/.cache/skwd-wall-v2"
+mkdir -p "$SKWD_CACHE"
+ln -sfn "$SKWD_CACHE/last-wallpaper.json" "$DATA_DIR/last-wallpaper.json"
+
 # Symlink sans espace vers settia pour la permission `run` de l'île (la déclaration
 # tokenise sur les espaces — un chemin avec espace est indéclarable).
 ROOT="$(cd "$(dirname "$0")" && pwd)"

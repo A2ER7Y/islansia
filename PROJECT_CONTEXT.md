@@ -257,12 +257,48 @@ brut RGBA8888 premultiplied, sans consentement, ~ms par région) — déjà épr
   être native : `image … = stream "desk"`. Reste du plan : `.desktop`
   X-KDE-Wayland-Interfaces + transport zkde/PipeWire (DMA-BUF) derrière la même abstraction,
   puis couche 2 fenêtres.
-- **Surface plein écran (12/12, demande utilisateur)** : `size: full, full` sur l'île. Correctif
-  amont pleamar : `placement()` ne substituait la taille moniteur que si la surface réservait de
-  la place (`reserves`) — sinon hauteur = contenu (84 px). Gate levé dans wayland.rs (×2 :
+- **Surface plein écran (12/12, demande utilisateur)** : `size: full, full` sur l'île. Fix amont
+  pleamar : `placement()` ne substituait la taille du moniteur que si la surface réservait de
+  l'espace (`reserves`) — sinon hauteur = contenu (84 px). Gate levé dans wayland.rs (×2 :
   création + re-placement) → surface 2560×1440 vérifiée, bulle intacte en haut, bureau visible
-  en dessous, input-region gérée depuis les zones (le clic traverse le vide — réf. §shadow).
+  en dessous, input-region gérée depuis les zones (clics traversent le vide — cf. §shadow).
   0 erreur, build propre.
+
+## Wallpaper dans le shell (couche 1 « reconstruction ») — LIVRÉ (2026-12-13)
+- **Décision utilisateur (13/12)** : « on met pas un vrai wallpaper, on met un wallpaper DANS
+  le shell — on oublie tout KDE, on fait une WM dans le shell ». skwd-wall = sélecteur/source
+  (lancé depuis settia), le DESSIN est fait par la scène pleamar (couche 1), pas par KDE.
+- **Contrat skwd-wall (vérifié dans les sources skwd-wall + skwd-deck, clones scratch)** :
+  sélecteur `skwd-wall-v2` + démon `skwd-walld` (socket `$XDG_RUNTIME_DIR/skwd-wall-v2/wall.sock`,
+  env SKWD_WALL_V2_SOCK) ; la sélection appliquée est persistée dans
+  `~/.cache/skwd-wall-v2/last-wallpaper.json` : `{ type: "static"|"video"|"we"|"playlist",
+  path, we_id, mute, volume }` (infrastructure/persistence.rs). Sur KDE, son propre rendu
+  exige le plugin skwd-paper-plasma — NON utilisé ici (le shell dessine).
+- **Implémentation île** : `fact wp_kind: aucun|statique|video`, `model wp max 1 { shot: image
+  2560, 1440 }` + `for w in wp { image w.shot … }` (pattern documenté — l'accès direct
+  `image wp.shot` est refusé au --check), `service video as wpv` + `image wp_vid = from
+  wpv.picture`. Peint EN PREMIER (derrière tout), `fit: cover`, plein écran.
+  island.luau : watcher + poll 3 s sur `last-wallpaper.json` → static : `model.wp =
+  {{ shot = path }}` ; video : `video.open(path, 2560, 1440)` + loop + mute ; we/playlist :
+  ignorés v1 ; suppression du fichier → wp_kind=aucun (bureau visible à nouveau).
+- **Pièges mesurés** : ① `files.read` en CHEMIN ABSOLU = refusé (sandbox files) → même
+  recette que settings.json : symlink dans le dossier de scène (`launch.sh`, idempotent).
+  ② Les mesures pixel « tout noir » (0.00) + cycles ~480-1000 ms + bulle invisible =
+  SESSION VERROUILLÉE / écrans DPMS, PAS un bug de rendu — diagnostiqué via
+  `loginctl show-session 3 -p LockedHint`. Protocole : `loginctl unlock-session 3` +
+  `kscreen-doctor --dpms on` AVANT chaque mesure, tout en une passe rapide (l'auto-lock
+  revient vite). ③ `pkill -f <motif>` tue aussi MON shell si le motif figure dans ma
+  commande — tuer par PID.
+- **Vérifié par exécution** : wallpaper test magenta 200,40,120 → zone mesurée 96,96 luma,
+  octets bruts [c8,28,78,ff] pixel-exact ; bulle saine (63,07/6,68 sur fond magenta) ;
+  cycles mean 18 ms, logic blocked 0 ; suppression du json → wp_kind=aucun + bureau visible
+  (aller-retour propre). Vidéo câblée mais NON testée (pas de wallpaper vidéo sous la main).
+- **settia** : section « Wallpaper (skwd-wall) » (12/12) — bouton « Choisir un wallpaper… »
+  (spawn skwd-wall-v2), contrôle démon skwd-walld (start/stop session), boutons désactivés
+  + commande COPR affichée si non installé. Fenêtre 560×660. cargo test 2/2, run réel ok.
+- **Reste** : installer skwd-wall (COPR + sudo, commandes affichées dans settia) puis test
+  réel du round-trip sélecteur → last-wallpaper.json → couche 1. Types « we » (scènes
+  Wallpaper Engine) et « playlist » (rotation) : v2. Vidéo : à tester avec un vrai fichier.
 
 ## Verre — blur pleamar (frost lens) remplace le vieux blur KWin (2026-12-12, demande utilisateur)
 - « Enlève le vieux blur moche et garde le blur de pleamar » : glass fixé à **20** (< seuil

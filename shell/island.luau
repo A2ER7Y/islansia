@@ -74,6 +74,51 @@ on("media_prev", function() sys.call("media.previous") end)
 on("media_toggle", function() sys.call("media.toggle") end)
 on("media_next", function() sys.call("media.next") end)
 
+-- ── Wallpaper (couche 1 du shell plein écran) : skwd-wall choisit, l'île dessine ──
+-- Le sélecteur skwd-wall-v2 (lancé depuis settia) applique via son démon walld, qui
+-- persiste la sélection dans ~/.cache/skwd-wall-v2/last-wallpaper.json
+-- { type = "static"|"video"|"we"|"playlist", path, we_id, mute, volume } (contrat
+-- vérifié dans skwd-deck : infrastructure/persistence.rs). L'île suit ce fichier :
+-- static → model.wp.shot = path (champ image = chemin absolu, réf. §types) ;
+-- video → video.open + loop + mute. we/playlist : v1 ignorés. Sans fichier : aucun
+-- wallpaper — l'île reste transparente hors bulle (état actuel).
+-- Le chemin absolu est refusé par le sandbox files (mesuré : files.read absolu échoue)
+-- → même recette que settings.json : launch.sh pose un symlink last-wallpaper.json
+-- dans le dossier de la scène vers ~/.cache/skwd-wall-v2/last-wallpaper.json.
+local WALLPAPER_JSON = "last-wallpaper.json"
+local wp_current = nil
+local function apply_wallpaper()
+    local ok, w = pcall(sys.ask, "files.read", WALLPAPER_JSON, "json")
+    if not ok or type(w) ~= "table" then
+        if wp_current ~= nil then
+            wp_current = nil
+            fact.wp_kind = "aucun"
+            pcall(sys.call, "video.close")
+        end
+        return
+    end
+    local kind = tostring(w.type or "")
+    local path = tostring(w.path or "")
+    if kind == "static" and path ~= "" and wp_current ~= "static:" .. path then
+        wp_current = "static:" .. path
+        pcall(sys.call, "video.close")
+        local ok_set = pcall(function() model.wp = { { shot = path } } end)
+        if ok_set then fact.wp_kind = "statique" end
+    elseif kind == "video" and path ~= "" and wp_current ~= "video:" .. path then
+        wp_current = "video:" .. path
+        fact.wp_kind = "aucun"   -- le temps que la vidéo charge
+        local ok_open = pcall(sys.call, "video.open", path, 2560, 1440)
+        if ok_open then
+            pcall(sys.call, "video.loop", true)
+            pcall(sys.call, "video.mute", true)
+            fact.wp_kind = "video"
+        end
+    end
+end
+apply_wallpaper()
+pcall(function() sys.watch("files:" .. WALLPAPER_JSON, apply_wallpaper) end)
+every(3000, apply_wallpaper)   -- poll de secours : la cible du symlink peut apparaître sans déclencher le watch
+
 -- ── Mode Notifications : « l'endroit en bas » — centre de l'île (10 + « … ») ──
 -- Backend choisi dans settia (« Notifications : île privée », réglage notif_backend) :
 -- false/absent = système — le démon déjà en place (KDE/GNOME…) garde les notifs et
