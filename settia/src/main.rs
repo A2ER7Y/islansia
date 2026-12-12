@@ -20,7 +20,7 @@ fn main() -> iced::Result {
             text_color: fg_color(state.scheme),
         })
         .window(iced::window::Settings {
-            size: iced::Size::new(560.0, 540.0),   // +70 : le slider lissage poussait Appliquer hors écran à 470
+            size: iced::Size::new(560.0, 660.0),   // +120 : section Wallpaper (skwd-wall) ; +70 : le slider lissage poussait Appliquer hors écran à 470
             transparent: true,   // fusion glass : le fond de la fenêtre est le voile
             blur: true,          // demande le blur compositeur derrière (winit → org_kde_kwin_blur — IGNORÉ ici : KWin n'annonce pas l'ancien protocole ; le blur vient du force-blur DX par classe)
             platform_specific: iced::window::settings::PlatformSpecific {
@@ -147,6 +147,33 @@ fn scheme_label(scheme: i32) -> String {
     }
 }
 
+// skwd-wall (https://github.com/liixini/skwd-wall) = moteur + sélecteur de wallpaper,
+// couche wallpaper du futur shell plein écran. Le sélecteur `skwd-wall-v2` se lance et
+// se ferme seul ; le démon `skwd-walld.service` garde le wallpaper appliqué.
+// Sur KDE Plasma le plugin skwd-paper-plasma est requis (Plasma contrôle la couche background).
+fn skwd_installed() -> bool {
+    std::process::Command::new("which")
+        .arg("skwd-wall-v2")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+fn walld_active() -> bool {
+    std::process::Command::new("systemctl")
+        .args(["--user", "is-active", "skwd-walld"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "active")
+        .unwrap_or(false)
+}
+
+fn walld_set(active: bool) {
+    let verb = if active { "start" } else { "stop" };
+    let _ = std::process::Command::new("systemctl")
+        .args(["--user", verb, "skwd-walld"])
+        .output();
+}
+
 struct Settia {
     blur_mix: f32,
     halo: f32,
@@ -160,6 +187,8 @@ struct Settia {
     status: String,
     // throttle du canal compositor (kwriteconfig6 + reconfigureEffect) pendant le drag
     last_blur_write: Option<std::time::Instant>,
+    skwd_present: bool,   // binaire skwd-wall-v2 trouvé dans le PATH
+    walld_on: bool,       // démon skwd-walld actif (session)
 }
 
 // blur_mix → BlurStrength DX (le « Fusion glass » du slider).
@@ -230,6 +259,8 @@ impl Default for Settia {
             scheme,
             status,
             last_blur_write: None,
+            skwd_present: skwd_installed(),
+            walld_on: walld_active(),
         }
     }
 }
@@ -244,6 +275,8 @@ enum Message {
     AttachedDev(bool),
     Smooth(f32),
     NotifBackend(bool),
+    LaunchSkwd,
+    ToggleWalld,
     Apply,
 }
 
@@ -274,6 +307,22 @@ impl Settia {
             Message::AttachedDev(b) => self.attached_dev = b,
             Message::Smooth(v) => self.smooth = v,
             Message::NotifBackend(b) => self.notif_backend = b,
+            Message::LaunchSkwd => {
+                // Le sélecteur se ferme seul (sort à la fermeture) — simple spawn, pas de suivi.
+                match std::process::Command::new("skwd-wall-v2").spawn() {
+                    Ok(_) => self.status = "Sélecteur skwd-wall lancé.".to_string(),
+                    Err(e) => self.status = format!("skwd-wall-v2 introuvable : {e}"),
+                }
+            }
+            Message::ToggleWalld => {
+                walld_set(!self.walld_on);
+                self.walld_on = walld_active();
+                self.status = if self.walld_on {
+                    "Démon wallpaper actif.".to_string()
+                } else {
+                    "Démon wallpaper arrêté.".to_string()
+                };
+            }
             Message::Apply => self.apply(),
         }
     }
@@ -303,6 +352,24 @@ impl Settia {
                 Self::shape_row(Message::ShapeDev),
                 checkbox(self.attached_dev).label("Développé : collée au bord").on_toggle(Message::AttachedDev),
                 checkbox(self.notif_backend).label("Notifications : île privée (pleamar) — sinon le démon système (KDE/GNOME…) les garde").on_toggle(Message::NotifBackend),
+                text("Wallpaper (skwd-wall)").size(16),
+                text(if self.skwd_present {
+                    format!("Démon skwd-walld : {} — plugin skwd-paper-plasma requis sur Plasma", if self.walld_on { "actif" } else { "arrêté" })
+                } else {
+                    "skwd-wall non installé : sudo dnf copr enable piixini/skwd-wall-v2 && sudo dnf install skwd-wall-v2 skwd-lens skwd-paper-plasma".to_string()
+                }).size(13),
+                row![
+                    if self.skwd_present {
+                        button(text("Choisir un wallpaper…")).on_press(Message::LaunchSkwd)
+                    } else {
+                        button(text("Choisir un wallpaper…"))
+                    },
+                    if self.skwd_present {
+                        button(text(if self.walld_on { "Arrêter le démon" } else { "Lancer le démon" })).on_press(Message::ToggleWalld)
+                    } else {
+                        button(text("Lancer le démon"))
+                    },
+                ].spacing(8),
                 button(text("Appliquer")).on_press(Message::Apply),
                 text(&self.status),
             ]
@@ -352,6 +419,8 @@ mod tests {
             scheme: 1,
             status: String::new(),
             last_blur_write: None,
+            skwd_present: false,
+            walld_on: false,
         };
         write_settings(&path, &s).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
