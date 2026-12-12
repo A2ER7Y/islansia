@@ -1,4 +1,4 @@
-# Islansia V2 — état courant
+# Islansia — état courant
 
 Doc maintenue à chaque changement. Dernière mise à jour : 2026-12-05.
 
