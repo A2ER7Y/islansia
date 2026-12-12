@@ -1,0 +1,22 @@
+// probe_stream.plm — vérifie le stream moniteur natif (stream.open … { screen = … })
+// via le backend KWin ScreenShot2 : le runtime alimente `image desk = stream "desk"`.
+// Usage : pleamar --scene probe_stream.plm --no-hud --seconds 8 \
+//           --record stream.desk.live,stream.desk.width,stream.desk.height,stream.desk.fps,stream.desk.error
+scene ProbeStream {
+    surface {
+        size: 320, 200
+        anchor: top
+        level: top
+        rate: 30
+        screens: "DP-2"
+    }
+
+    permissions { services: "screen" }
+
+    image desk = stream "desk", 0, 0
+
+    body { color: #20242a; opacity: 90%
+        box bg { at: 160, 100; size: 320, 200; corner: 12 } }
+    image desk { at: 10, 10; size: 300, 180; fit: contain; opacity: if(stream.desk.live, 1, 0.4) }
+    text "{stream.desk.width}×{stream.desk.height} · {stream.desk.fps} fps · live {stream.desk.live}" { at: 12, 190; anchor: left center; size: 10; color: #c9d1e0 }
+}

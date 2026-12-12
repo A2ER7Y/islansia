@@ -1,1100 +1,310 @@
-// Islansia — trapèze arrondi, modes multiples, index en bas.
-// Modes (molette): 0=Horloge, 1=Lecteur, 2=Notifications, 3=Appel
-// Une seule instance de texte par élément : la position, taille et style
-// sont pilotés par des `prop` ~calm dérivées de `expanded` → transitions fluides.
-//
-// UNITÉS — vérifié sur pleamar 0.4.31 (src/language/tokens.rs:67-73) :
-//   `X%` vaut X/100 : c'est un NOMBRE, `100%` vaut 1.0. Il n'existe AUCUNE
-//   unité « pourcentage de l'écran » (UNITS = px, %, deg, ms, s).
-//   Tout `/ 100%` écrit ici auparavant était donc une opération neutre (÷ 1.0),
-//   supprimée sans changer un pixel. Deux bases seulement, tout le reste en % :
-//     - horizontal : screen.width → `screen.width * X%` (1920 : 1 % = 19.2 px)
-//     - vertical   : panel_h_px   → `panel_h_px * Y%`   (seule base verticale :
-//                    `screen.height` = hauteur de SURFACE = 128, pas du moniteur)
-//   Seule exception en px : `surface size: full, 128` — la hauteur de surface
-//   n'accepte pas d'expression (mesuré : `size: full, screen.width * 6.67%`
-//   répond « expected a number here »).
-import "palette.plm"
-
-scene Islansia {
+// Islansia — île, lot 1 : bulle horloge, liquid glass (thème « Verre », spec §15.3).
+// Cible : pleamar 0.8.3. §6.1 : bulle détachée (~10 px), tailles en % de l'écran,
+// fond 50 % repos / 80 % actif. §6.2 : springs désynchronisés, interruptibles.
+// Verre pour texte clair : smoke, jamais milk, aucun blanc sur le bord. L'effet
+// lumineux = un spot qui colore la zone de la bulle la plus proche du curseur,
+// dans le rayon `halo` (jamais le pourtour).
+scene IslansiaIsland {
     surface {
-        size: full, 128
+        size: full, full           // plein écran (100 %) — demande 12/12 ; l'input-region suit les zones, le clic traverse le vide
         anchor: top
-        margin: 0
-        reserve: 0
-        screens: each
-        // V3 : `on key Escape` ne reçoit rien d'un compositeur si la surface ne
-        // demande pas le clavier (docs pleamar 11-language-reference.md:466 et
-        // 09-language-v0.md:279). `on_demand` : le compositeur le donne au clic
-        // sur l'île, et le reprend dès qu'elle se replie.
-        keyboard: on_demand while expanded
+        level: top                 // reserve non réglée = aucune zone exclusive (#137)
+        rate: 60
+        screens: "DP-2"            // #55 : l'île choisit son écran explicitement par nom
     }
 
-    permissions { services: "clock", "media", "media.*", "files", "notifications.*" }
-    permissions { run: "islansia-settings", "gdbus monitor" }
-    service clock { time: text = "--:--"; date: text }
-    service media {
-        playing: bool = false
-        title: text = ""
-        artist: text = ""
-        album: text = ""
-        art: text = ""
-        player: text = ""
-        length: number = 0
-        position: number = 0
-        rate: number = 1
-        can_seek: bool = false
-    }
-    // Notifications réelles (passe 15) : le service natif prend
-    // org.freedesktop.Notifications pendant que la scène tourne (spec §14.1 ;
-    // Plasma le récupère à l'arrêt — 10-luau-logic.md:198).
-    // PAS de `service notifications` déclaré ici : le slot LISTENER de
-    // notifications.rs est UNIQUE — la déclaration de scène et le
-    // `sys.watch` du Luau se l'écrasent. Le modèle est rempli par la logique
-    // (`model.notes = list` dans le watcher, motif documenté
-    // 10-luau-logic.md:260), qui garde aussi la liste pour le dismiss.
-    model notes max 10 { id: number; app: text; title: text; body: text; urgency: number; icon: image 12, 12 }
+    permissions { services: "clock", "files", "media", "media.*", "audio", "audio.*", "notifications", "notifications.*"; run: "/home/a2er7y/.local/bin/settia" }   // clock = heure ; files = persistance ; media = lecteur (L1) ; audio = mixeur (déclaré, UI au lot 2) ; notifications = centre de l'île (10 + « … ») ; run = le bouton réglages lance settia — symlink sans espace (la déclaration run tokenise sur les espaces ; un chemin avec espace est indéclarable, même entre guillemets : le token garde les quotes)
+    service clock as now { time: text; date: text }
+    service media as mp { playing: bool; title: text; artist: text; album: text; length: number; position: number; rate: number; can_seek: bool }
+    service audio as snd { volume: number; muted: bool }
 
-    fact color_hl = 0
-    fact color_hr = 0
-    fact color_bl = 0
-    fact color_br = 0
-    // Composantes RGB des 4 zones (le Luau écrit color_hl_R etc., le .plm les lit via rgb())
-    fact color_hl_R = 0
-    fact color_hl_G = 0
-    fact color_hl_B = 0
-    fact color_hr_R = 0
-    fact color_hr_G = 0
-    fact color_hr_B = 0
-    fact color_bl_R = 0
-    fact color_bl_G = 0
-    fact color_bl_B = 0
-    fact color_br_R = 0
-    fact color_br_G = 0
-    fact color_br_B = 0
-    // Énergie moyenne LISSÉE par le Luau (moyenne mobile). Elle pilote des
-    // opacités : une valeur crue écrite 10 fois par seconde faisait changer la
-    // couleur du fond d'un mode à l'autre — c'était le clignotement signalé.
-    fact color_avg = 0
-    // Bandes CAVA brutes (binding direct TipSpectrum, pas de spring)
-    fact band_0 = 0
-    fact band_1 = 0
-    fact band_2 = 0
-    fact band_3 = 0
-    fact band_4 = 0
-    fact band_5 = 0
-    fact band_6 = 0
-    fact band_7 = 0
-    fact band_8 = 0
-    fact band_9 = 0
-    fact band_10 = 0
-    fact band_11 = 0
-    fact band_12 = 0
-    fact band_13 = 0
-    fact band_14 = 0
-    fact band_15 = 0
-    // Composantes RGB par bande TipSpectrum (token OKLCH, une couleur par barre)
-    fact band_0_R = 0
-    fact band_0_G = 0
-    fact band_0_B = 0
-    fact band_1_R = 0
-    fact band_1_G = 0
-    fact band_1_B = 0
-    fact band_2_R = 0
-    fact band_2_G = 0
-    fact band_2_B = 0
-    fact band_3_R = 0
-    fact band_3_G = 0
-    fact band_3_B = 0
-    fact band_4_R = 0
-    fact band_4_G = 0
-    fact band_4_B = 0
-    fact band_5_R = 0
-    fact band_5_G = 0
-    fact band_5_B = 0
-    fact band_6_R = 0
-    fact band_6_G = 0
-    fact band_6_B = 0
-    fact band_7_R = 0
-    fact band_7_G = 0
-    fact band_7_B = 0
-    fact band_8_R = 0
-    fact band_8_G = 0
-    fact band_8_B = 0
-    fact band_9_R = 0
-    fact band_9_G = 0
-    fact band_9_B = 0
-    fact band_10_R = 0
-    fact band_10_G = 0
-    fact band_10_B = 0
-    fact band_11_R = 0
-    fact band_11_G = 0
-    fact band_11_B = 0
-    fact band_12_R = 0
-    fact band_12_G = 0
-    fact band_12_B = 0
-    fact band_13_R = 0
-    fact band_13_G = 0
-    fact band_13_B = 0
-    fact band_14_R = 0
-    fact band_14_G = 0
-    fact band_14_B = 0
-    fact band_15_R = 0
-    fact band_15_G = 0
-    fact band_15_B = 0
-    fact expanded = false
-    fact settings_open = false
-    fact mode = 0
-    // Lot 2 — panneau notifications : offset de pagination et compteur
-    // miroir (écrits par la logique), tuck du déployé/replié (spring).
-    fact notif_off = 0
-    fact notif_count = 0
-    prop panel_tuck = 0 ~calm
-    follow panel_tuck = if(mode == 2 and expanded, 1, 0)
-    // Progression du morceau, 0..1, écrite par le Luau (§6) : ancre MPRIS +
-    // horloge locale, donc elle avance même quand le lecteur ne signale rien.
-    fact media_progress = 0
-    // Pont Luau → scène : media.art est un TEXTE et les expressions de scène
-    // ne comparent pas les textes — le Luau publie un booléen.
-    fact has_art = false
-    // Réglages projetés (passe 21) : écrits par le Luau depuis la projection
-    // state/config.json du dossier files de la scène (voir la table de
-    // mapping dans island.luau). Défauts = défauts de IslansiaConfig
-    // (config.rs : opacity 0.50/0.80, reduced_motion false, spectrum true).
-    fact cfg_op_resting = 50
-    fact cfg_op_active = 80
-    fact spectrum_on = 1
-    // Motion réduit (passe 21) : le fait était comparé mais jamais défini —
-    // déclaré ici pour que le pont config puisse l'écrire (un écrit Luau sur
-    // un fait non déclaré est une erreur « no fact », logic_luau.rs:751).
-    fact motion.reduced = 0
-    // Mode Appel (passe 15) : posé par la logique KDE Connect ; prioritaire
-    // sur le mode courant (§6.4).
-    fact call_active = false
-    fact call_ringing = false
-    // Durée du morceau formatée par le Luau ("1:23 / 4:05") : les slots de
-    // texte n'ont pas de format « time » documenté, et media.position est
-    // figé entre les signaux MPRIS (piège mesuré passe 6) — seule l'horloge
-    // du Luau avance vraiment.
-    text media_time = ""
+    // ── mode Lecteur (L1) ──
+    event media_prev ->
+    event media_toggle ->
+    event media_next ->
+    fact pos_disp: number = 0     // position extrapolée : mp.position est un snapshot aux rapports uniquement (#6, probe 06/12)
+    fact has_track = false        // tenue à jour par la logique (mp.title non vide)
+    on change mp.position { pos_disp = mp.position }   // recalage aux rapports : seek (le changement de piste est géré côté logique, on change n'accepte pas les champs texte)
+    on change mp.playing { pos_disp = mp.position }
 
-    // Pochette : chemin porté par media.art (recopié à chaque piste). La
-    // taille déclarée fixe la forme de la cellule (carré, couvert par fit).
-    image pochette = from media.art, 64, 64
+    // ── boundary ──
+    event open_settia ->              // le bouton réglages (développé, à droite) demande le lancement de settia — la logique exécute
+    fact open = false
+    fact panel: horloge | audio | notifs = horloge   // molette sur l'île : cycle horloge ⇄ audio ⇄ notifs (switch de contenu, compact et développé)
+    model notifs max 10 { id: number; app: text; title: text; body: text }   // centre : les 10 plus récentes, rempli par la logique (sys.watch "notifications")
+    fact notifs_count: number = 0   // total reçu (logique) — compact affiche le compte, développé affiche 10 + « … {notifs_more} »
+    fact notifs_more: number = 0    // ce qui dépasse les 10 affichées
+    fact blur_mix: number = 0    // blur toujours actif (base, glass ≥ 60) ; la valeur pilote frost (lens) et tint 0→20 % — frost réel seulement si lens (KWin : voile smoke/milk à la place)
+    fact halo: number = 40         // rayon en px de la zone illuminée autour du point le plus proche (taille constante, réglable)
+    fact shape_rest: number = 0    // forme en mode de base (compact) : 0 pill · 1 carré · 2 cercle · 3 ovale · 4 losange · 5 trapèze · 6 trapèze inversé
+    fact shape_dev: number = 6     // forme en mode développé (étendu), même codage (défaut : trapèze inversé — exemple de la demande)
+    fact attached_rest = false     // mode de base : collée au bord (true) ou espacée (false, défaut — « touche pas le bord »)
+    fact attached_dev = false      // mode développé : idem, indépendant
+    fact smooth: number = 40       // lissage des couleurs : pilote refraction (×1,5 %) et dispersion (×1,2 %) — 0 = plat, 100 = ancien 150/120 = « bruit » constaté (fringes 142, sd 12,5) ; 40 ≈ lisse (sd ≤1 sur wallpaper uniforme)
 
-    event toggle
-    event safe_mode
-    event param
-    event mode_step ->
-    event media_cmd ->
-    event seek_to ->
-    event dismiss_row ->
-    event clear_notes ->
-    event settings_launch ->
-    event panel_page ->
+    // ── thème du fond : suit le système (portail org.freedesktop.appearance, fact
+    // builtin live) — 1 = dark, 2 = light, 0 = sans préférence (repli dark) ──
+    let light_t = clamp(color.scheme - 1, 0, 1)
 
-    // Props structurales animées
-    prop panel_w_pct = 10% ~calm
-    prop panel_h_px = 44 ~calm
+    // ── géométrie : % de l'écran, jamais de px fixes (§6.1) ──
+    // shortcut: hauteur moniteur en dur — mesuré 0.8.3 : screen.height = hauteur de la
+    // surface (160), pas le moniteur, malgré la doc ; généraliser quand l'adapter l'exposera.
+    let sh  = 1440
+    let wc  = screen.width * 10%     // largeur compacte (screen.width = 2560, probe) — 10 % de l'écran
+    let hc  = sh * 5%           // hauteur compacte — 5 % de l'écran
+    let we  = screen.width * 26%       // largeur étendue
+    let he  = sh * 7.5%           // hauteur étendue
+    let shape_eff = if(open, shape_dev, shape_rest)      // forme effective selon le mode (base ⇄ développé)
+    let attached_eff = if(open, attached_dev, attached_rest)   // collée au bord, par mode
+    let gap = sh * 0.93% * (1 - attached_eff)    // espacée ≈13 px quand le mode courant n'est pas collé
 
-    // Largeurs disponibles animées
-    prop w_top = 0 ~calm
-    prop avail_w_mid = 0 ~calm
-    prop avail_w_bot = 0 ~calm
+    // ── springs : chaque propriété est un ressort, désynchronisés (§6.2) ──
+    prop w       = 0 ~lively
+    prop h       = 0 ~calm
+    prop act     = 0 ~calm        // 0 repos / 1 actif : pilote fumée, taille de texte
+    prop content = 0 ~quick       // contenu étendu (stagger : arrive après la forme)
+    follow w       = if(open, we, wc)
+    follow h       = if(open, if(panel == notifs, 240, he), hc)   // mode notifs (développé) : l'île s'allonge — la liste des 10 + « … » vit en bas
+    follow act     = if(open, 1, 0)
+    follow content = if(open, 1, 0)
 
-    // Positions/tailles de texte animées
-    prop reader_title_y = 22 ~calm
-    prop reader_title_sz = 0 ~calm
-    prop reader_title_wt = 500 ~calm
+    let cx = screen.width / 2
+    let cy = gap + h / 2           // bord haut ancré à `gap` : la bulle ne grandit que vers le bas
 
-    prop reader_artist_y = 42 ~calm
+    // Point le plus proche du curseur sur la bulle (min/max acceptent des expressions).
+    // prox est piloté par enter/away : cursor.x/y gèle à la dernière position suivie,
+    // donc une rampe de distance resterait allumée après départ (prouvé au harness :
+    // prox 0,96→1,0 après out). sx/sy gelés est sans effet : prox=0 rend le spot invisible.
+    let sx = min(max(cursor.x, cx - w / 2), cx + w / 2)
+    let sy = min(max(cursor.y, cy - h / 2), cy + h / 2)
+    prop prox  = 0 ~quick         // spring léger : le spot fond au lieu de clignoter
 
-    // Barre progression: largeur en % de screen.width
-    prop reader_bar_show = 0 ~calm
-    prop reader_bar_w_pct = 8% ~calm
+    // ── zone invisible bulle + halo : la région interactive qui garde le tracking
+    // du curseur dans tout le rayon ; déclarée AVANT la bulle = en dessous (clic
+    // sur la bulle lui revient, pattern marea) ──
+    zone box halo_zone { at: cx, cy; size: w + 2 * halo, h + 2 * halo; corner: (h + 2 * halo) / 2 }
 
-    // Échelle des bandes musicales : pleine en expanded, mini en compact.
-    // `100%` vaut 1.0 → multiplie directement longueur et épaisseur.
-    prop bar_scale = 100% ~calm
+    // ── effets du verre, partagés par les 7 corps (lets réévalués à chaque frame) ──
+    let c_fill   = mix(#1d1d1f, #eceef3, light_t)   // gris foncé ↔ gris clair, suit le thème système (§15.3/§15.8)
+    // ── pipeline : D'ABORD le blur, PUIS le voile de 20 % (demande utilisateur 12/12) ──
+    // BLUR DE PLEAMAR (lens frost), PAS le blur KWin : le vieux blur région DX est retiré
+    // (demande « enlève le vieux blur moche » 12/12). glass reste à 20 < seuil (glass×opacity
+    // ≥ 30 → demande) : aucune région blur n'est demandée au compositeur. Le flou vient de
+    // frost = blur_mix × 1 %, calculé par pleamar sur le backdrop capturé (ScreenShot2).
+    let glass_amt  = 20 * 1%
+    let frost_amt  = blur_mix * 1%       // frosted réel par pleamar (lens — vivant depuis le backend KWin ScreenShot2, 12/12)
+    // voile : 20 % permanent (« le voile doit toujours être là à 20 % »), posé après le blur
+    let smoke_amt = 20 * (1 - light_t) * 1%
+    let milk_amt  = 20 * light_t * 1%
+    let tint_amt   = 0 * 1%      // FIGÉ à 0 (demande 12/12 : « le voile, je veux le voir ») — à blur_mix élevé tint remplaçait le gris par la couleur de derrière → voile invisible (audit 06/12). blur_mix pilote frost (lens) + BlurStrength DX
+    let body_op    = 50 * 1%      // transparence de l'île : 50 % h24, les deux modes (demande utilisateur ; la lisibilité développée passe par le petit pill de contenu à 80 %)
+    let refr_amt   = smooth * 1.5%   // lissage : bend du verre (à 40 → 60 %)
+    let disp_amt   = smooth * 1.2%   // lissage : frange chromatique (à 40 → 48 %)
 
-    follow panel_w_pct = if(expanded, 28%, 10%)
-    follow panel_h_px  = if(expanded, 120, 44)
+    // ── le verre : UN body par forme. Dans un body, les formes fusionnent en une
+    // seule silhouette (doc §11 : "its shapes, melted into one silhouette") et `show:`
+    // ne les en retire pas → le blur KWin suivrait le rectangle fondu des 7 formes.
+    // `show:` sur le body entier = silhouette exacte (le stroke s0–s6 suit déjà). ──
+    body { color: c_fill; glass: glass_amt; frost: frost_amt; smoke: smoke_amt; milk: milk_amt
+        refraction: refr_amt; dispersion: disp_amt; tint: tint_amt; opacity: body_op
+        rim: 0%; mirror: 0%; highlight: 0%; ripple: 0%; shadow: 0, 10, 22, 30%
+        show: shape_eff == 0
+        box f0 { at: cx, cy; size: w, h; corner: h / 2; cursor: pointer } }              // pill (défaut)
+    body { color: c_fill; glass: glass_amt; frost: frost_amt; smoke: smoke_amt; milk: milk_amt
+        refraction: refr_amt; dispersion: disp_amt; tint: tint_amt; opacity: body_op
+        rim: 0%; mirror: 0%; highlight: 0%; ripple: 0%; shadow: 0, 10, 22, 30%
+        show: shape_eff == 1
+        box f1 { at: cx, cy; size: w, h; corner: 0; cursor: pointer } }                  // carré
+    body { color: c_fill; glass: glass_amt; frost: frost_amt; smoke: smoke_amt; milk: milk_amt
+        refraction: refr_amt; dispersion: disp_amt; tint: tint_amt; opacity: body_op
+        rim: 0%; mirror: 0%; highlight: 0%; ripple: 0%; shadow: 0, 10, 22, 30%
+        show: shape_eff == 2
+        ellipse f2 { at: cx, cy; radius: h / 2; cursor: pointer } }                      // cercle
+    body { color: c_fill; glass: glass_amt; frost: frost_amt; smoke: smoke_amt; milk: milk_amt
+        refraction: refr_amt; dispersion: disp_amt; tint: tint_amt; opacity: body_op
+        rim: 0%; mirror: 0%; highlight: 0%; ripple: 0%; shadow: 0, 10, 22, 30%
+        show: shape_eff == 3
+        path f3 { at: cx, cy; size: w, h; cursor: pointer                                // ovale : Bézier quadratique pleine résolution (ellipse + scale ×6,35 = rasterisé petit puis étiré → crénelé)
+            move w / 2, 0
+            curve 0, -(h / 2) via 0.457 * w, -(0.457 * h)
+            curve -(w / 2), 0 via -(0.457 * w), -(0.457 * h)
+            curve 0, h / 2 via -(0.457 * w), 0.457 * h
+            curve w / 2, 0 via 0.457 * w, 0.457 * h
+            close } }
+    body { color: c_fill; glass: glass_amt; frost: frost_amt; smoke: smoke_amt; milk: milk_amt
+        refraction: refr_amt; dispersion: disp_amt; tint: tint_amt; opacity: body_op
+        rim: 0%; mirror: 0%; highlight: 0%; ripple: 0%; shadow: 0, 10, 22, 30%
+        show: shape_eff == 4
+        path f4 { at: cx, cy; size: w, h; cursor: pointer                                // losange
+            move 0, -(h / 2); line w * 0.35, 0; line 0, h / 2; line -w * 0.35, 0; close } }
+    body { color: c_fill; glass: glass_amt; frost: frost_amt; smoke: smoke_amt; milk: milk_amt
+        refraction: refr_amt; dispersion: disp_amt; tint: tint_amt; opacity: body_op
+        rim: 0%; mirror: 0%; highlight: 0%; ripple: 0%; shadow: 0, 10, 22, 30%
+        show: shape_eff == 5
+        path f5 { at: cx, cy; size: w, h; cursor: pointer                                // trapèze (haut plus court)
+            move -(w / 2) + h * 0.3, -(h / 2); line w / 2 - h * 0.3, -(h / 2); line w / 2, h / 2; line -(w / 2), h / 2; close } }
+    body { color: c_fill; glass: glass_amt; frost: frost_amt; smoke: smoke_amt; milk: milk_amt
+        refraction: refr_amt; dispersion: disp_amt; tint: tint_amt; opacity: body_op
+        rim: 0%; mirror: 0%; highlight: 0%; ripple: 0%; shadow: 0, 10, 22, 30%
+        show: shape_eff == 6
+        path f6 { at: cx, cy; size: w, h; cursor: pointer                                // trapèze inversé (bas plus court)
+            move -(w / 2), -(h / 2); line w / 2, -(h / 2); line w / 2 - h * 0.3, h / 2; line -(w / 2) + h * 0.3, h / 2; close } }
 
-    follow w_top = screen.width * panel_w_pct
-    follow avail_w_mid = w_top - screen.width * 2%
-    follow avail_w_bot = w_top - screen.width * 4% * (panel_h_px - screen.width * 0.83%) / panel_h_px
+    // ── le petit pill de contenu (développé) : l'horloge et la date y vivent ; c'est lui
+    // qui monte à 80 % pour la lisibilité — l'île reste à 50 % h24 (demande utilisateur).
+    // Pas de cursor:pointer ni de press : les clics traversent vers les formes fK. ──
+    let pw = 110             // pill contenu taillé au contenu mesuré (65 px de glyphes) + marge — textes en px fixes, pas de scaling écran
+    let ph = 58              // contenu horloge+date = 41 px vertical (y 50→91) + marge
+    let cy_pill = gap + he / 2 + 3   // position FINALE (développé), pas le cy qui springe : le pill apparaît en fondu sur place — sinon son bord haut balaye la bulle pendant l'ouverture (ligne lumineuse = « bug de couleur » constaté)
+    body { color: c_fill; glass: glass_amt; frost: frost_amt; smoke: smoke_amt; milk: milk_amt
+        refraction: refr_amt; dispersion: disp_amt; tint: tint_amt; opacity: 50 * content * 1%   // 50 % comme l'île : fond gris uniforme à 50 % (demande utilisateur)
+        rim: 0%; mirror: 0%; highlight: 0%; ripple: 0%
+        shadow: 0, 8, 18, 26%
+        show: open and panel == horloge
+        box content_pill { at: cx, cy_pill; size: pw, ph; corner: ph / 2 } }
 
-    // Titre: compact → centré y=milieu, petit; expanded → y=milieu-0.52%, plus gros
-    follow reader_title_y  = if(expanded, panel_h_px * 50% - screen.width * 0.52%, panel_h_px * 50%)
-    follow reader_title_sz = if(expanded, screen.width * 0.78%, screen.width * 0.7%)
-    follow reader_title_wt = if(expanded, 600, 500)
+    // ── bouton réglages (développé, à droite) : lance settia via l'event open_settia.
+    // Même verre à 50 % que tout le reste ; clic pressable, ripple au clic. ──
+    let bx = cx + we * 36%         // côté droit de l'île développée (~760 px @1280 film)
+    body { color: c_fill; glass: glass_amt; frost: frost_amt; smoke: smoke_amt; milk: milk_amt
+        refraction: refr_amt; dispersion: disp_amt; tint: tint_amt; opacity: 50 * content * 1%
+        rim: 0%; mirror: 0%; highlight: 0%; ripple: 0%
+        shadow: 0, 4, 12, 26%
+        show: open
+        ellipse btn_settia { at: bx, cy; radius: 15; cursor: pointer } }
+    text "⚙" { at: bx, cy; anchor: center; size: 14; color: mix(#f5f7f5, #1d1d1f, light_t); opacity: content; show: open }
 
-    // Artiste: visible uniquement en expanded, positionné sous le titre
-    follow reader_artist_y = if(expanded, panel_h_px * 50% + screen.width * 0.52%, 0)
+    // ── mode Lecteur (L1, développé) : titre, progression extrapolée (#6), contrôles.
+    // Recalage aux rapports (on change plus haut) ; le tick 500 ms de la logique
+    // fait avancer pos_disp pendant la lecture — pas de `time` nommé en scène,
+    // l'île se repose quand rien ne bouge. ──
+    let track_done = clamp(pos_disp / max(mp.length, 1), 0, 1)
+    prop mdone = 0 ~120ms          // sauts de seek/changement de piste, adoucis
+    follow mdone = track_done
+    let mp_x_prev = cx - 240
+    let mp_x_play = cx - 200
+    let mp_x_next = cx - 160
 
-    // Barre: visible uniquement en expanded, largeur en % responsive.
-    // PASSE 15 — la réserve droite porte la durée (« 1:23 / 4:05 ») écrite à
-    // côté de l'extrémité droite de la barre : 1.04 % de marge trapèze +
-    // 3.16 % pour le texte (mesuré : à 3.44 % la durée empiétait de 12-17 px
-    // sur le flanc oblique droit à y=104, les deux copies).
-    follow reader_bar_show = if(expanded and media.length > 0, 1, 0)
-    follow reader_bar_w_pct = if(expanded, (avail_w_bot - screen.width * 4.2%) / screen.width, 0%)
+    text mp.title { at: cx, cy_pill - 30; anchor: center; size: 12; weight: 600; color: mix(#f5f7f5, #1d1d1f, light_t); opacity: content; show: open and has_track and panel == audio }
+    box bar_bg { at: cx, cy_pill + 34; size: 320, 4; corner: 2; color: mix(#f5f7f5, #1d1d1f, light_t); opacity: 14% * content; show: open and has_track and panel == audio }
+    box bar_fg { from: cx - 160, cy_pill + 32; size: 320 * mdone, 4; corner: 2; color: mix(#f5f7f5, #1d1d1f, light_t); opacity: 90% * content; show: open and has_track and panel == audio }
+    text "{pos_disp, time}" { at: cx + 170, cy_pill + 34; anchor: left center; size: 9; color: mix(#f5f7f5, #1d1d1f, light_t); opacity: 55% * content; show: open and has_track and panel == audio }
 
-    follow bar_scale = if(expanded, 100%, 45%)
+    body { color: c_fill; glass: glass_amt; frost: frost_amt; smoke: smoke_amt; milk: milk_amt
+        refraction: refr_amt; dispersion: disp_amt; tint: tint_amt; opacity: 50 * content * 1%
+        rim: 0%; mirror: 0%; highlight: 0%; ripple: 0%
+        shadow: 0, 4, 12, 26%
+        show: open and has_track and panel == audio
+        ellipse btn_prev { at: mp_x_prev, cy_pill; radius: 15; cursor: pointer } }
+    body { color: c_fill; glass: glass_amt; frost: frost_amt; smoke: smoke_amt; milk: milk_amt
+        refraction: refr_amt; dispersion: disp_amt; tint: tint_amt; opacity: 50 * content * 1%
+        rim: 0%; mirror: 0%; highlight: 0%; ripple: 0%
+        shadow: 0, 4, 12, 26%
+        show: open and has_track and panel == audio
+        ellipse btn_next { at: mp_x_next, cy_pill; radius: 15; cursor: pointer } }
+    body { color: c_fill; glass: glass_amt; frost: frost_amt; smoke: smoke_amt; milk: milk_amt
+        refraction: refr_amt; dispersion: disp_amt; tint: tint_amt; opacity: 50 * content * 1%
+        rim: 0%; mirror: 0%; highlight: 0%; ripple: 0%
+        shadow: 0, 4, 12, 26%
+        show: open and has_track and panel == audio and not mp.playing
+        ellipse btn_play { at: mp_x_play, cy_pill; radius: 15; cursor: pointer } }
+    body { color: c_fill; glass: glass_amt; frost: frost_amt; smoke: smoke_amt; milk: milk_amt
+        refraction: refr_amt; dispersion: disp_amt; tint: tint_amt; opacity: 50 * content * 1%
+        rim: 0%; mirror: 0%; highlight: 0%; ripple: 0%
+        shadow: 0, 4, 12, 26%
+        show: open and has_track and panel == audio and mp.playing
+        ellipse btn_pause { at: mp_x_play, cy_pill; radius: 15; cursor: pointer } }
+    text "⏮" { at: mp_x_prev, cy_pill; anchor: center; size: 12; color: mix(#f5f7f5, #1d1d1f, light_t); opacity: content; show: open and has_track and panel == audio }
+    text "⏵" { at: mp_x_play, cy_pill; anchor: center; size: 13; color: mix(#f5f7f5, #1d1d1f, light_t); opacity: content; show: open and has_track and panel == audio and not mp.playing }
+    text "⏸" { at: mp_x_play, cy_pill; anchor: center; size: 13; color: mix(#f5f7f5, #1d1d1f, light_t); opacity: content; show: open and has_track and panel == audio and mp.playing }
+    text "⏭" { at: mp_x_next, cy_pill; anchor: center; size: 12; color: mix(#f5f7f5, #1d1d1f, light_t); opacity: content; show: open and has_track and panel == audio }
+    on press btn_prev { emit media_prev }
+    on press btn_play { emit media_toggle }
+    on press btn_pause { emit media_toggle }
+    on press btn_next { emit media_next }
 
-    // Détection de clic dans le trapèze visible (Bug 1) :
-    // Les zone box pleamar 0.4.31 sont rectangulaires — pour qu'un clic dans
-    // les coins vides du rectangle ne déclenche pas l'île, la condition est
-    // écrite EN CLAIR dans chaque `while` et dans le `cursor:` de `hit`.
-    //
-    // Ne PAS passer par une `prop` intermédiaire : une `prop` de scène est
-    // PARTAGÉE entre les copies de `screens: each`, donc la copie 2 lisait la
-    // valeur calculée pour la copie 1 (mesuré : clic à 870,40 accepté alors
-    // que le bord de la copie 1 est à 899). Les `let` (tl_x, tr_x, sdx) et
-    // `pointer.*` restent par copie à l'évaluation d'une règle ou d'un
-    // `cursor:`, pas dans une `prop`.
-    //
-    // bords : gauche = tl_x + sdx*y/panel_h_px, droit = tr_x - sdx*y/panel_h_px
-    // (mêmes repères que les 2 `path` et que la `zone box`, qui part de tl_x).
-
-    // Opacités instantanées
-    let detail_opacity  = if(expanded, 100%, 0%)
-    let index_opacity   = if(expanded, 100%, 0%)
-
-    // --- Géométrie du trapèze (tout en % des deux bases) ---
-    let rt = screen.width * 0.42%          // 8 px à 1920
-    let rb = screen.width * 0.63%          // 12 px à 1920
-    let sdx = screen.width * 2%
-    let sL  = sqrt(sdx * sdx + panel_h_px * panel_h_px)
-    let ux  = sdx / sL
-    let uy  = panel_h_px / sL
-    let tl_x = screen.width * 50% - screen.width * panel_w_pct / 200%
-    let tr_x = screen.width * 50% + screen.width * panel_w_pct / 200%
-    let bl_x = tl_x + sdx
-    let br_x = tr_x - sdx
-
-    // Fond overlay — MÊME opacité dans tous les modes (8 %), MAIS limité au
-    // trapèze RÉEL (passe 13 : un `box` sur la boîte englobante laissait les
-    // DEUX coins bas peints hors des flancs obliques — le flanc rentre de
-    // `sdx` (38.4 px à 1920) entre le haut et le bas, donc un triangle de
-    // 38.4 × 120 px restait voilé à 8 % en bas à gauche et à droite en mode
-    // étendu, mesuré au pixel (1,1,2) sur fond noir de sonde). Un `path` avec
-    // la MÊME géométrie que le trapèze coal suit les flancs : plus aucun
-    // débordement. Peint AVANT les deux `path` (ordre de rendu conservé).
-    let overlay_glow = if(expanded, 8%, 0%)
-    path {
-        move tl_x + rt, 0
-        line tr_x - rt, 0
-        curve tr_x - rt * ux, rt * uy via tr_x, 0
-        line br_x + rb * ux, panel_h_px - rb * uy
-        curve br_x - rb, panel_h_px via br_x, panel_h_px
-        line bl_x + rb, panel_h_px
-        curve bl_x - rb * ux, panel_h_px - rb * uy via bl_x, panel_h_px
-        line tl_x + rt * ux, rt * uy
-        curve tl_x + rt, 0 via tl_x, 0
-        close
-        color: overlay
-        opacity: overlay_glow
+    // ── le halo lumineux : UN spot de `halo` px autour du point le plus proche du
+    // curseur ; SEULS les morceaux de bord présents dans le disque s'illuminent —
+    // contour de la bulle (s0–s6) ET bords des petits éléments (pill horloge, ⚙),
+    // même traitement que le contour (demande 12/12). Rendu lumière : stroke fin
+    // 1,5 + `blur` (bande douce) + `mode: add`, allumage progressif avec `prox` ──
+    group {
+        clip ellipse { at: sx, sy; radius: halo }
+        mode: add
+        blur: 3
+        opacity: prox * 75%
+        box s0 { at: cx, cy; size: w, h; corner: h / 2; stroke: 1.5; color: #ffffff; show: shape_eff == 0 }
+        box s1 { at: cx, cy; size: w, h; corner: 0; stroke: 1.5; color: #ffffff; show: shape_eff == 1 }
+        ellipse s2 { at: cx, cy; radius: h / 2; stroke: 1.5; color: #ffffff; show: shape_eff == 2 }
+        path s3 { at: cx, cy; size: w, h; stroke: 1.5; color: #ffffff; show: shape_eff == 3
+            move w / 2, 0
+            curve 0, -(h / 2) via 0.457 * w, -(0.457 * h)
+            curve -(w / 2), 0 via -(0.457 * w), -(0.457 * h)
+            curve 0, h / 2 via -(0.457 * w), 0.457 * h
+            curve w / 2, 0 via 0.457 * w, 0.457 * h
+            close }
+        path s4 { at: cx, cy; size: w, h; stroke: 1.5; color: #ffffff; show: shape_eff == 4
+            move 0, -(h / 2); line w * 0.35, 0; line 0, h / 2; line -w * 0.35, 0; close }
+        path s5 { at: cx, cy; size: w, h; stroke: 1.5; color: #ffffff; show: shape_eff == 5
+            move -(w / 2) + h * 0.3, -(h / 2); line w / 2 - h * 0.3, h / 2; line w / 2, h / 2; line -(w / 2), h / 2; close }
+        path s6 { at: cx, cy; size: w, h; stroke: 1.5; color: #ffffff; show: shape_eff == 6
+            move -(w / 2), -(h / 2); line w / 2, -(h / 2); line w / 2 - h * 0.3, h / 2; line -(w / 2) + h * 0.3, h / 2; close }
+        box sp { at: cx, cy_pill; size: pw, ph; corner: ph / 2; stroke: 1.5; color: #ffffff; show: open and panel == horloge }   // bord du pill de l'horloge, éclairé dans le disque comme le contour
+        ellipse sb { at: bx, cy; radius: 15; stroke: 1.5; color: #ffffff; show: open }   // bord du bouton ⚙, idem
     }
 
-    // Trapèze principal — fond `coal`.
-    // PASSE 15 (décision utilisateur : s'aligner sur la spec §6.1) :
-    // opacité 50 % au repos / 80 % ouverte (l'ancien 94 % cachait le
-    // wallpaper), et `glass` avec `lens: false` — le bending par screencopy
-    // n'existe pas sous KWin (pas de wlr-screencopy), le flou est donc
-    // délégué au compositeur, ce qui coûte moins (référence:604-615).
-    // Opacité pilotable par les réglages (passe 21) : cfg_op_active/cfg_op_resting
-    // sont des faits en % (0..100) écrits par le pont config du Luau ; la
-    // division /100 redonne la valeur opacité (0.80/0.50 par défaut). Un `let`
-    // qui lit un fait suit ce fait à chaque frame. Pas de `~calm` (opacité).
-    let island_op = if(expanded, cfg_op_active / 100, cfg_op_resting / 100)
-    path {
-        move tl_x + rt, 0
-        line tr_x - rt, 0
-        curve tr_x - rt * ux, rt * uy via tr_x, 0
-        line br_x + rb * ux, panel_h_px - rb * uy
-        curve br_x - rb, panel_h_px via br_x, panel_h_px
-        line bl_x + rb, panel_h_px
-        curve bl_x - rb * ux, panel_h_px - rb * uy via bl_x, panel_h_px
-        line tl_x + rt * ux, rt * uy
-        curve tl_x + rt, 0 via tl_x, 0
-        close
-        color: coal
-        opacity: island_op
-        glass: 100%
-        lens: false
+    // ── interactions : clic sur la bulle = compact ⇄ étendu ; entrer dans le halo
+    // = spot allumé ; sortir du halo = spot éteint + referme (§15.14.1) ──
+    on press f0 { toggle open }
+    on press f1 { toggle open }
+    on press f2 { toggle open }
+    on press f3 { toggle open }
+    on press f4 { toggle open }
+    on press f5 { toggle open }
+    on press f6 { toggle open }
+    on press btn_settia { emit open_settia }   // bouton réglages → la logique lance settia (n'ouvre/ferme pas l'île)
+    // molette : cycle dans les 3 modes — haut = sens inverse, bas = sens direct
+    // (horloge → audio → notifs → horloge). Déterministe : pas de flicker sur un grand coup.
+    on scroll halo_zone { panel = if(wheel > 0, if(panel == horloge, notifs, if(panel == notifs, audio, horloge)), if(panel == horloge, audio, if(panel == audio, notifs, horloge))) }
+    on enter halo_zone { prox: 1 ~quick }
+    on away halo_zone for 300ms { open = false; prox: 0 ~quick }
+
+    // ── contenu : horloge (seul élément temporel, §6.5) + date à l'extension ──
+    text now.time {
+        at: cx, cy - 10 * act
+        anchor: center
+        size: 15 + 7 * act
+        weight: 600
+        color: mix(#f5f7f5, #1d1d1f, light_t)   // texte : blanc ↔ gris foncé selon thème système, lisible dans les deux
+        show: panel == horloge
     }
-    // Glow layer: même forme que le trapèze, couleur fixe (accent).
-    // Ne réagit PAS au spectre — seules les barres TipSpectrum utilisent band_N_R/G/B.
-    // Opacité pilotée par color_avg LISSÉ : 0% en silence, ~3% à pleine énergie.
-    path {
-        move tl_x + rt, 0
-        line tr_x - rt, 0
-        curve tr_x - rt * ux, rt * uy via tr_x, 0
-        line br_x + rb * ux, panel_h_px - rb * uy
-        curve br_x - rb, panel_h_px via br_x, panel_h_px
-        line bl_x + rb, panel_h_px
-        curve bl_x - rb * ux, panel_h_px - rb * uy via bl_x, panel_h_px
-        line tl_x + rt * ux, rt * uy
-        curve tl_x + rt, 0 via tl_x, 0
-        close
-        color: accent
-        opacity: color_avg * 0.04%
+    text now.date {
+        at: cx, cy + 18 * act
+        anchor: center
+        size: 12.5
+        color: mix(#f5f7f5, #1d1d1f, light_t)   // texte : blanc ↔ gris foncé selon thème système, lisible dans les deux
+        opacity: 65% * content
+        show: panel == horloge
     }
 
-    // ====================================================================
-    // TipSpectrum : 16 bandes CAVA — 8 pointe gauche + 8 pointe droite.
-    //
-    // ORDRE DE RENDU : pleamar peint dans l'ordre d'écriture
-    // (11-language-reference.md:209). Ces barres étaient écrites AVANT les
-    // deux `path` du trapèze : elles passaient donc SOUS le `coal` à 94 %.
-    // Elles sont maintenant APRÈS les `path` — toujours devant l'île.
-    //
-    // ANIMATION : l'intensité reste la LONGUEUR (binding direct, aucun spring
-    // sur une valeur de spectre — §11), et le mouvement est un FONDU porté par
-    // l'opacité : `40% + band_N * 0.6%`. Pas de ressort : 16 ressorts sur des
-    // valeurs haute fréquence sont exactement ce que l'architecture interdit.
-    //
-    // VISIBILITÉ : tous les modes (`media.length > 0`), avec une version
-    // MINIATURE en compact via `bar_scale` (45 % de la longueur et de
-    // l'épaisseur). Elles restent devant le trapèze dans les deux tailles.
-    // ====================================================================
-    // Marges VERTICALES en % de panel_h_px (seule base verticale disponible) :
-    // en % de la largeur, elles dépassaient la hauteur du panneau en compact
-    // (44 px) et écrasaient la pile de barres à zéro.
-    // `sp_h` porte DÉJÀ `bar_scale` et un plancher de 0.1 % de la largeur : en
-    // compact la miniature ne doit jamais tomber sous le pixel (mesuré : sans
-    // le plancher, une hauteur de 0.69 px ne se voyait pas du tout).
-    // PASSE 13 : la taille ne RE-multiplie PAS par bar_scale — c'est ce
-    // double-produit qui rendait les barres compactes sous-pixel
-    // (1.92 × 0.45 = 0.86 px, invisibles : mesuré passe 13, 0 px de couleur
-    // pour des bandes à 60). La hauteur rendue est maintenant 1.92 px.
-    let sp_h    = max(panel_h_px * 3.3% * bar_scale, screen.width * 0.10%)
-    let sp_gap  = screen.width * 0.10%     // marge au bord oblique  (2 px à 1920)
-    let sp_r    = panel_h_px * 1.7%        // marge haute dans la forme (2 px à 120)
-    let sp_b    = panel_h_px * 3.3%        // marge basse dans la forme (4 px à 120)
-    let sp_len  = screen.width * 1.5%      // longueur maximale           (29 px)
-    let sp_y0   = rt + sp_r
-    let sp_span = panel_h_px - rt - rb - sp_r - sp_b
+    // ── panneau audio en mode compact : la molette a basculé panel — la bulle
+    // affiche la piste au lieu de l'heure (le titre tronque sur la largeur) ──
+    text mp.title { at: cx, cy; anchor: center; size: 12.5; weight: 600; width: w - 24; lines: 1; color: mix(#f5f7f5, #1d1d1f, light_t); show: not open and panel == audio and has_track }
+    text "Aucune lecture" { at: cx, cy; anchor: center; size: 11; weight: 600; color: mix(#f5f7f5, #1d1d1f, light_t); opacity: 45%; show: not open and panel == audio and not has_track }
 
-    // Pointe gauche — 8 barres ancrées sur le bord oblique gauche edge_l(y) = tl_x + sdx*y/panel_h_px.
-    // x_start = edge_l(y) + sp_gap, poussent vers la droite. y(N) = sp_y0 + sp_span * N/7
-    box { from: tl_x + sdx * (sp_y0 + sp_span * 0 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 0 / 7;
-          size: sp_len * band_0 / 100 * bar_scale, sp_h; color: rgb(band_0_R, band_0_G, band_0_B);
-          opacity: 40% + band_0 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
-    box { from: tl_x + sdx * (sp_y0 + sp_span * 1 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 1 / 7;
-          size: sp_len * band_1 / 100 * bar_scale, sp_h; color: rgb(band_1_R, band_1_G, band_1_B);
-          opacity: 40% + band_1 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
-    box { from: tl_x + sdx * (sp_y0 + sp_span * 2 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 2 / 7;
-          size: sp_len * band_2 / 100 * bar_scale, sp_h; color: rgb(band_2_R, band_2_G, band_2_B);
-          opacity: 40% + band_2 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
-    box { from: tl_x + sdx * (sp_y0 + sp_span * 3 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 3 / 7;
-          size: sp_len * band_3 / 100 * bar_scale, sp_h; color: rgb(band_3_R, band_3_G, band_3_B);
-          opacity: 40% + band_3 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
-    box { from: tl_x + sdx * (sp_y0 + sp_span * 4 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 4 / 7;
-          size: sp_len * band_4 / 100 * bar_scale, sp_h; color: rgb(band_4_R, band_4_G, band_4_B);
-          opacity: 40% + band_4 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
-    box { from: tl_x + sdx * (sp_y0 + sp_span * 5 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 5 / 7;
-          size: sp_len * band_5 / 100 * bar_scale, sp_h; color: rgb(band_5_R, band_5_G, band_5_B);
-          opacity: 40% + band_5 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
-    box { from: tl_x + sdx * (sp_y0 + sp_span * 6 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 6 / 7;
-          size: sp_len * band_6 / 100 * bar_scale, sp_h; color: rgb(band_6_R, band_6_G, band_6_B);
-          opacity: 40% + band_6 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
-    box { from: tl_x + sdx * (sp_y0 + sp_span * 7 / 7) / panel_h_px + sp_gap, sp_y0 + sp_span * 7 / 7;
-          size: sp_len * band_7 / 100 * bar_scale, sp_h; color: rgb(band_7_R, band_7_G, band_7_B);
-          opacity: 40% + band_7 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
+    // ── panneau notifs en mode compact : le compte des notifications reçues ──
+    text "Notifications : {notifs_count}" { at: cx, cy; anchor: center; size: 11; weight: 600; color: mix(#f5f7f5, #1d1d1f, light_t); show: not open and panel == notifs and notifs_count > 0 }
+    text "Aucune notification" { at: cx, cy; anchor: center; size: 11; weight: 600; color: mix(#f5f7f5, #1d1d1f, light_t); opacity: 45%; show: not open and panel == notifs and notifs_count == 0 }
 
-    // Pointe droite — 8 barres ancrées sur le bord oblique droit edge_r(y) = tr_x - sdx*y/panel_h_px.
-    // x_end = edge_r(y) - sp_gap, poussent vers la gauche.
-    box { from: tr_x - sdx * (sp_y0 + sp_span * 0 / 7) / panel_h_px - sp_gap - sp_len * band_8 / 100 * bar_scale, sp_y0 + sp_span * 0 / 7;
-          size: sp_len * band_8 / 100 * bar_scale, sp_h; color: rgb(band_8_R, band_8_G, band_8_B);
-          opacity: 40% + band_8 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
-    box { from: tr_x - sdx * (sp_y0 + sp_span * 1 / 7) / panel_h_px - sp_gap - sp_len * band_9 / 100 * bar_scale, sp_y0 + sp_span * 1 / 7;
-          size: sp_len * band_9 / 100 * bar_scale, sp_h; color: rgb(band_9_R, band_9_G, band_9_B);
-          opacity: 40% + band_9 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
-    box { from: tr_x - sdx * (sp_y0 + sp_span * 2 / 7) / panel_h_px - sp_gap - sp_len * band_10 / 100 * bar_scale, sp_y0 + sp_span * 2 / 7;
-          size: sp_len * band_10 / 100 * bar_scale, sp_h; color: rgb(band_10_R, band_10_G, band_10_B);
-          opacity: 40% + band_10 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
-    box { from: tr_x - sdx * (sp_y0 + sp_span * 3 / 7) / panel_h_px - sp_gap - sp_len * band_11 / 100 * bar_scale, sp_y0 + sp_span * 3 / 7;
-          size: sp_len * band_11 / 100 * bar_scale, sp_h; color: rgb(band_11_R, band_11_G, band_11_B);
-          opacity: 40% + band_11 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
-    box { from: tr_x - sdx * (sp_y0 + sp_span * 4 / 7) / panel_h_px - sp_gap - sp_len * band_12 / 100 * bar_scale, sp_y0 + sp_span * 4 / 7;
-          size: sp_len * band_12 / 100 * bar_scale, sp_h; color: rgb(band_12_R, band_12_G, band_12_B);
-          opacity: 40% + band_12 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
-    box { from: tr_x - sdx * (sp_y0 + sp_span * 5 / 7) / panel_h_px - sp_gap - sp_len * band_13 / 100 * bar_scale, sp_y0 + sp_span * 5 / 7;
-          size: sp_len * band_13 / 100 * bar_scale, sp_h; color: rgb(band_13_R, band_13_G, band_13_B);
-          opacity: 40% + band_13 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
-    box { from: tr_x - sdx * (sp_y0 + sp_span * 6 / 7) / panel_h_px - sp_gap - sp_len * band_14 / 100 * bar_scale, sp_y0 + sp_span * 6 / 7;
-          size: sp_len * band_14 / 100 * bar_scale, sp_h; color: rgb(band_14_R, band_14_G, band_14_B);
-          opacity: 40% + band_14 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
-    box { from: tr_x - sdx * (sp_y0 + sp_span * 7 / 7) / panel_h_px - sp_gap - sp_len * band_15 / 100 * bar_scale, sp_y0 + sp_span * 7 / 7;
-          size: sp_len * band_15 / 100 * bar_scale, sp_h; color: rgb(band_15_R, band_15_G, band_15_B);
-          opacity: 40% + band_15 * 0.6%; show: media.length > 0 and spectrum_on == 1 }
-
-    // ====================================================================
-    // Pochette (passe 15 — lecteur complet) : mode 1 étendu, contre le bord
-    // oblique gauche, ancrée à SON y haut `edge_l(cov_y)` — règle « bord
-    // oblique » : un x ne se référence jamais au coin du haut. Coin arrondi
-    // par `clip box … corner` (pas de corner sur `image`), `fit: cover`.
-    // Peinte APRÈS les deux `path` et après les barres : devant tout (ordre
-    // de rendu = ordre d'écriture, 11-language-reference.md:209).
-    // ====================================================================
-    group cover_grp {
-        show: cov_show
-        clip box {
-            from: tl_x + sdx * cov_y / panel_h_px + sp_gap, cov_y
-            size: cov_sz, cov_sz
-            corner: screen.width * 0.52%
-            color: surface
-        }
-        image pochette {
-            at: tl_x + sdx * cov_y / panel_h_px + sp_gap, cov_y
-            size: cov_sz, cov_sz
-            fit: cover
+    // ── panneau notifs en mode développé : « l'endroit en bas » — l'île s'allonge
+    // à 240 px et la liste des 10 plus récentes y vit, « … » + reste à la fin.
+    // Une ligne par notification : son titre, tronqué sur la largeur. ──
+    text "Notifications" { at: cx, cy - 70; anchor: center; size: 11; weight: 600; color: mix(#f5f7f5, #1d1d1f, light_t); opacity: 40% * content; show: open and panel == notifs }
+    column { at: cx - 170, cy - 45; gap: 4
+        for n in notifs {
+            text "{n.title}" { size: 10.5; width: 340; lines: 1; color: mix(#f5f7f5, #1d1d1f, light_t); opacity: content; show: open and panel == notifs }
         }
     }
-
-    // ====================================================================
-    // Zones de clic — la forme VISIBLE de l'île, et rien qu'elle (passe 16).
-    // (Remplace la passe « Bug 1 » : la condition du trapèze écrite en clair
-    // dans les règles est retirée — le test de forme vit désormais dans la
-    // géométrie des zones, qui reste par copie comme les lets qui la
-    // composent. Le curseur pointer n'apparaît que sur la forme : `hovered`
-    // exige `contains`, et une zone path n'est hoverée que sur son polygone.)
-    //
-    // CAUSE DU BUG « faux clic » (rapport utilisateur, capture 23:48) :
-    //   1. l'EFFET visuel de pression (finger light + ripple dans le verre)
-    //      est un comportement DU RUNTIME : il part sur tout appui livré à
-    //      la surface, AVANT tout hit-test de zone (render.rs:1338-1344) ;
-    //   2. la région d'input Wayland = l'union des AABB des zones actives
-    //      (+3 px de pad, render.rs:4144-4152) : l'ancienne `zone box hit`
-    //      rectangulaire y ajoutait les DEUX triangles transparents sous
-    //      les flancs — un clic là était livré (effet) puis refusé par le
-    //      `while` du trapèze (pas d'ouverture) : le « faux clic ».
-    //
-    // CORRECTIF : la zone de clic devient la FORME ELLE-MÊME, découpée en
-    // 5 tranches `zone path` NON PEINTES (« A shape that is not painted:
-    // it is only sensitive », compiler.rs:2738). `Zone::contains` teste le
-    // polygone aplati, courbes comprises (scene.rs:1595-1600 : « a zone
-    // shaped like an arrow is pressed where the arrow is seen, not in its
-    // box ») : l'ACTION est exacte, coins arrondis compris, et l'AABB de
-    // chaque tranche épouse sa bande — la région d'input suit le trapèze
-    // à ~3-5 px près. Un clic dans le transparent n'est plus livré : il
-    // passe aux fenêtres en dessous (Wayland standard) et ne déclenche
-    // AUCUN effet. Le `while` sur pointer.x/y disparaît : le test de
-    // forme vit dans la géométrie de la zone — UNE seule source de vérité.
-    // Découpage : bandes de 20 % de panel_h_px ; les tranches haute et
-    // basse portent les coins arrondis (rt en haut, rb en bas, points de
-    // Bézier calés sur les flancs comme le path peint ci-dessus).
-    // ====================================================================
-    let hit_y1 = panel_h_px * 20%
-    let hit_y2 = panel_h_px * 40%
-    let hit_y3 = panel_h_px * 60%
-    let hit_y4 = panel_h_px * 80%
-
-    zone path hit_haut {
-        move tl_x + rt, 0
-        line tr_x - rt, 0
-        curve tr_x - rt * ux, rt * uy via tr_x, 0
-        line tr_x - sdx * hit_y1 / panel_h_px, hit_y1
-        line tl_x + sdx * hit_y1 / panel_h_px, hit_y1
-        line tl_x + rt * ux, rt * uy
-        curve tl_x + rt, 0 via tl_x, 0
-        close
-        cursor: pointer
-        label: "Île Islansia"
-    }
-    zone path hit_milieu_1 {
-        move tl_x + sdx * hit_y1 / panel_h_px, hit_y1
-        line tr_x - sdx * hit_y1 / panel_h_px, hit_y1
-        line tr_x - sdx * hit_y2 / panel_h_px, hit_y2
-        line tl_x + sdx * hit_y2 / panel_h_px, hit_y2
-        close
-        cursor: pointer
-        label: "Île Islansia"
-    }
-    zone path hit_milieu_2 {
-        move tl_x + sdx * hit_y2 / panel_h_px, hit_y2
-        line tr_x - sdx * hit_y2 / panel_h_px, hit_y2
-        line tr_x - sdx * hit_y3 / panel_h_px, hit_y3
-        line tl_x + sdx * hit_y3 / panel_h_px, hit_y3
-        close
-        cursor: pointer
-        label: "Île Islansia"
-    }
-    zone path hit_milieu_3 {
-        move tl_x + sdx * hit_y3 / panel_h_px, hit_y3
-        line tr_x - sdx * hit_y3 / panel_h_px, hit_y3
-        line tr_x - sdx * hit_y4 / panel_h_px, hit_y4
-        line tl_x + sdx * hit_y4 / panel_h_px, hit_y4
-        close
-        cursor: pointer
-        label: "Île Islansia"
-    }
-    zone path hit_bas {
-        move tl_x + sdx * hit_y4 / panel_h_px, hit_y4
-        line tr_x - sdx * hit_y4 / panel_h_px, hit_y4
-        line br_x + rb * ux, panel_h_px - rb * uy
-        curve br_x - rb, panel_h_px via br_x, panel_h_px
-        line bl_x + rb, panel_h_px
-        curve bl_x - rb * ux, panel_h_px - rb * uy via bl_x, panel_h_px
-        close
-        cursor: pointer
-        label: "Île Islansia"
-    }
-    on press hit_haut     { toggle expanded }
-    on press hit_milieu_1 { toggle expanded }
-    on press hit_milieu_2 { toggle expanded }
-    on press hit_milieu_3 { toggle expanded }
-    on press hit_bas      { toggle expanded }
-    // Lot 2 — la molette sur l'île (surface PRINCIPALE) pilote la pagination
-    // du panneau ouvert. Limite épinglée au pin (banc-scroll, 2026-11-15) :
-    // le wheel injecté ne délivre PAS sur une surface nommée secondaire
-    // (3 crans à (960,150) dans hit_panneau → 0 incrément) — la molette sur
-    // le CORPS du panneau ne roule donc pas ; seule l'île roule.
-    on scroll hit_haut     while mode == 2 and expanded { emit panel_page(wheel) }
-    on scroll hit_milieu_1 while mode == 2 and expanded { emit panel_page(wheel) }
-    on scroll hit_milieu_2 while mode == 2 and expanded { emit panel_page(wheel) }
-    on scroll hit_milieu_3 while mode == 2 and expanded { emit panel_page(wheel) }
-    on scroll hit_bas      while mode == 2 and expanded { emit panel_page(wheel) }
-    // Les règles mode_step portent l'exclusion du mode 2 étendu : là, la
-    // molette pagine le panneau (règles ci-dessus) et ne change plus de
-    // mode — sinon chaque cran ferait quitter le panneau ouvert.
-    on scroll hit_haut     while not (mode == 2 and expanded) { emit mode_step(wheel) }
-    on scroll hit_milieu_1 while not (mode == 2 and expanded) { emit mode_step(wheel) }
-    on scroll hit_milieu_2 while not (mode == 2 and expanded) { emit mode_step(wheel) }
-    on scroll hit_milieu_3 while not (mode == 2 and expanded) { emit mode_step(wheel) }
-    on scroll hit_bas      while not (mode == 2 and expanded) { emit mode_step(wheel) }
-    // Clic droit : AUCUNE action (consigne utilisateur). Corps vide volontaire :
-    // la seule présence d'UNE règle `press right` pose `right_click_quits=false`
-    // pour toute la scène (compiler.rs:7629 ; doc 11-language-reference.md:1552).
-    // Sans elle, un VRAI clic droit ferme tout le runtime (wayland.rs:1871).
-    on press right hit_haut { }
-
-    // Index des modes — centré en bas du trapèze, horizontal
-    // Opacité des pastilles inactive boostée par l'énergie moyenne lissée
-    let idx_sz = screen.width * 0.31%          // 6 px à 1920
-    let idx_spacing = screen.width * 0.73%     // 14 px à 1920
-    let idx_y = panel_h_px - screen.width * 0.52%   // 10 px depuis le bas
-    let idx_total_w = idx_sz * 4 + idx_spacing * 3
-    let idx_x0 = screen.width * 50% - idx_total_w / 2
-    let idx_dim = 30% + color_avg * 0.2%   // 30% → ~50% selon énergie
-    box { from: idx_x0, idx_y; size: idx_sz, idx_sz; corner: idx_sz / 2; color: accent; opacity: index_opacity * if(mode == 0, 100%, idx_dim) }
-    box { from: idx_x0 + idx_sz + idx_spacing, idx_y; size: idx_sz, idx_sz; corner: idx_sz / 2; color: accent; opacity: index_opacity * if(mode == 1, 100%, idx_dim) }
-    box { from: idx_x0 + (idx_sz + idx_spacing) * 2, idx_y; size: idx_sz, idx_sz; corner: idx_sz / 2; color: accent; opacity: index_opacity * if(mode == 2, 100%, idx_dim) }
-    box { from: idx_x0 + (idx_sz + idx_spacing) * 3, idx_y; size: idx_sz, idx_sz; corner: idx_sz / 2; color: accent; opacity: index_opacity * if(mode == 3, 100%, idx_dim) }
-
-    // Point de statut — taille FIXE (0.42 % de la largeur, 8 px à 1920).
-    // Elle valait `8 + color_avg * 0.04` : sa TAILLE changeait à chaque écriture
-    // CAVA, ce qui faisait scintiller l'île. L'énergie ne pilote plus que des
-    // opacités, jamais une géométrie.
-    let dot_sz = screen.width * 0.42%
-    let dot_y  = screen.width * 0.31%
-    let dot_edge = tr_x - sdx * (dot_y + dot_sz) / panel_h_px
-    box {
-        from: dot_edge - screen.width * 0.31% - dot_sz, dot_y
-        size: dot_sz, dot_sz
-        corner: dot_sz / 2
-        color: success
-    }
-
-    // Barrette décorative — opacité boostée par l'énergie
-    // Opacité = pourcentage : `50` nu vaut 5000 % (opaque) → toujours écrit en `%`.
-    let bar_glow = if(expanded, (50% + color_avg * 0.5%), 0%)
-    box {
-        from: screen.width * 50% - screen.width * panel_w_pct / 200% + screen.width * 0.63%, screen.width * 0.10%
-        size: screen.width * panel_w_pct - screen.width * 1.26%, screen.width * 0.10%
-        corner: screen.width * 0.05%
-        color: accent
-        opacity: bar_glow
-    }
-
-    // ====================================================================
-    // CONTENU — UNE SEULE instance par élément, position/size via follow
-    // ====================================================================
-
-    // --- Titre long : boucle INFINIE à sens unique (passe 14) ---
-    // Le titre glisse de gauche à droite à vitesse CONSTANTE (90 px/s côté
-    // Luau), sort entièrement par la droite puis réapparaît par la gauche,
-    // sans fin et sans repos : la phase repart par MODULO, pas par rebond.
-    // (L'aller-retour de la passe 12 — repos 1,5 s à chaque bord — faisait
-    // « un passage puis une pause » ; l'ordre utilisateur du 2026-11-11
-    // rétablit le convoyeur sans fin. Le défilement ne dépend PAS de l'état
-    // de lecture : la phase est une fonction pure de os.clock(), seule la
-    // barre de progression se fige en pause.)
-    //
-    // AUCUN `clip` : le découpage se fait PAR LETTRE avec `letter_opacity`
-    // (11-language-reference.md:1143 ; `letter` et `letters` fournis par le
-    // rendu). Un `clip` tranchait un glyphe au bord de la fenêtre ; ici chaque
-    // lettre est soit entière, soit en fondu, jamais coupée.
-    //
-    // `title_phase` est une FRACTION [0,1[ écrite par le Luau : (t·v/span)%1 ;
-    // toute la géométrie (fenêtre, cycle, fondu) se calcule ici, dans les deux
-    // bases.
-    measure title_w
-
-    fact title_phase = 0.5
-    fact title_w_px = 0
-    fact title_clip_px = 0
-    fact title_fade_px = 0
-    // PASSE 49 (P3-9) — SOURCE CANONIQUE DU SPAN : une seule formule, ici dans
-    // la scène (`title_span` plus bas, mesure exacte du rendu). Le Luau LIT
-    // `title_span_px` et ne recalcule plus l'addition (la double formule
-    // divergeait silencieusement si l'un des deux côtés changeait : 94.15 px/s
-    // rendus mesurés pour une scène *6 contre un Luau *4 — sonde P2).
-    // `title_span_req` est le pont de REQUÊTE : au chargement à chaud, les
-    // règles `on change` ne tirent pas (mesuré passe 14) et un fact nouveau
-    // resterait à 0 jusqu'au prochain changement de texte ou de fenêtre ; le
-    // Luau bascule `title_span_req` quand le span lui manque et la règle
-    // ci-dessous republie (sonde P1 : une règle `on change` tire bien sur une
-    // écriture de fact venant du Luau, et le corps de règle lit le let
-    // `title_span`, mesure comprise).
-    fact title_span_px = 0
-    fact title_span_req = 0
-    // Largeur disponible au y du titre. LET et non prop : une prop partait de 0
-    // et grandissait en ressort, donc la fenêtre du titre se rejouait à chaque
-    // changement d'état ou de mode (ouverture visible). Un let suit
-    // panel_w_pct/panel_h_px à chaque trame, sans valeur de départ fausse.
-    let avail_w_title = (tr_x - sdx * reader_title_y / panel_h_px) - (tl_x + sdx * reader_title_y / panel_h_px)
-    // Pochette (lecteur complet, passe 15) : visible en mode 1 étendu quand
-    // une pochette existe. `cov_w` est la place qu'elle prend DANS la fenêtre
-    // du titre (largeur + marge), 0 sinon : un let suit les facts à chaque
-    // trame, donc la fenêtre du titre se décale sans ressort ni double
-    // instance (règle « UNE instance par contenu »).
-    let cov_sz = screen.width * 2.4%
-    let cov_y = panel_h_px * 20%
-    let cov_show = if(mode == 1 and expanded and has_art, 1, 0)
-    let cov_w = cov_show * (cov_sz + screen.width * 0.31%)
-    // PASSE 13 — la fenêtre laisse toujours la place aux bandes cava : les
-    // barres poussent depuis les bords obliques (gap `sp_gap`) sur une
-    // longueur max `sp_len * bar_scale` ; la demi-fenêtre ne doit jamais
-    // mordre cette réserve (compact 1920 : 133.6 -> 120.0 px). PASSE 15 —
-    // la réserve GAUCHE porte en plus la pochette (`cov_w`).
-    let title_win_bars = avail_w_title - 2 * (sp_gap + sp_len * bar_scale + screen.width * 0.1%) - cov_w
-    let title_win_w = min(avail_w_title - screen.width * 1.04% - cov_w, title_win_bars)
-    // Centre du contenu : décalé de la moitié de la pochette quand elle est
-    // là (fenêtre asymétrique : gauche réserve pochette, droite réserve
-    // barres). Sert au titre, à l'artiste, aux boutons, à la placeholder.
-    let title_cx = screen.width * 50% + cov_w * 50%
-    // Longueur du fondu de bord. Assez large pour couvrir la largeur d'un
-    // glyphe PLUS l'erreur d'estimation de sa position (on suppose des lettres
-    // de largeur moyenne). Pas de `clip` : le texte n'est jamais TRANCHÉ, il
-    // s'éteint. La zone de fondu est À L'EXTÉRIEUR de la fenêtre (win/2 + fade
-    // dans letter_opacity) : au repos demandé (« le premier caractère touche le
-    // bord gauche »), le caractère du bord reste allumé à 100 % — l'ancien
-    // fondu intérieur (win/2 - fade) l'éteignait exactement au repos. Un glyphe
-    // mal estimé peut ainsi dépasser la fenêtre d'un demi-glyphe : la marge de
-    // 1.04 % entre la fenêtre et le trapèze l'absorbe.
-    // PASSE 13 — plancher à ~1 glyphe (0.8 % de la largeur) et plafond à la
-    // marge trapèze (1.04 %) : un fondu de 8 px (6 % de la fenêtre compacte)
-    // mangeait le caractère du bord au repos (« Ce soir ne sors p ») et tout
-    // petit débordement paraissait tranché ; au-delà de la marge, des glyphes
-    // peindraient HORS du trapèze.
-    let title_fade = min(max(title_win_w * 6%, screen.width * 0.8%), screen.width * 1.04%)
-    // CYCLE DE BOUCLE (passe 14) : la distance parcourue en un tour. Pour que
-    // le retour de boucle soit INVISIBLE, le texte doit être entièrement éteint
-    // aux deux extrêmes : le fondu par lettre s'annule à `win/2 + fade` du
-    // centre, donc il faut span ≥ texte + fenêtre + 2×fade ; les deux `fade`
-    // supplémentaires couvrent l'erreur d'estimation de la position des
-    // lettres (±1 glyphe, documenté passe 12). La phase wrappe côté Luau
-    // (% 1) : aucun repos, aucune pause, aucun saut visible au retour.
-    let title_span = title_w.width + title_win_w + title_fade * 4
-    // Décalage du texte (ancré au centre) :
-    //   phase 0   → -span/2 : texte entièrement à GAUCHE (hors champ, éteint) ;
-    //   phase 0.5 → centré ;
-    //   phase 1   → +span/2 : entièrement à DROITE (hors champ, éteint).
-    // La phase croissante déplace donc le texte de gauche à droite : il sort
-    // par la droite et réapparaît par la gauche (choix utilisateur), sans fin.
-    // Titre court (ou mesure pas encore posée) : shift 0 → centré, immobile.
-    let title_shift = if(title_w.width > title_win_w, (title_phase - 50%) * title_span, 0)
-    // Pont measure/let → fact : le Luau ne voit que les facts/texts/models.
-    // TROIS pièges mesurés le 2026-11-11 (sondes sous /tmp) :
-    // (1) `on change` ne tire JAMAIS à la première évaluation
-    // (`render.rs:2768-2772`, `before.is_some_and(…)`) — mais les props
-    // re-partent de leur défaut au chargement, donc la fenêtre « change »
-    // une fois au démarrage et la règle tire ; les facts persistent lors
-    // d'un rechargement à chaud, donc rien à republier dans ce cas.
-    // (2) le corps d'une règle ne lit PAS `screen.width` (il vaut 0) : la
-    // règle déclenchée par la mesure pubiait `title_win_w = 0` en continu
-    // (la mesure d'un texte qui défile fluctue) — chaque règle ne publie
-    // donc que SA PROPRE source (ou une valeur de sa chaîne directe).
-    // (3) `title_fade` ne varie JAMAIS en compact (le plancher 0.8 %·W
-    // domine : fade constant tant que win < 256 px à 1920), sa règle propre
-    // ne tirerait jamais — il est publié par la règle de la fenêtre, dont
-    // il ne dépend que (win et screen.width : fade change ⟺ win change).
-    // PASSE 49 (P3-9) — le Luau ne calcule PLUS le span : il lit le fact
-    // `title_span_px` publié par les règles ci-dessous (une seule formule,
-    // le `title_span` du dessus ; l'ancienne recopie de l'addition côté Luau
-    // était la double source de vérité supprimée par cette passe).
-    // PASSE 49 (P3-9) — le SPAN est publié avec les composantes : chaque règle
-    // publie `title_span_px = title_span`, chaîne directe de son propre
-    // déclencheur (le span contient à la fois la mesure `title_w.width` et le
-    // let `title_win_w`/`title_fade` — un changement de l'un OU de l'autre
-    // republie donc le span entier). Le Luau lit ce fact : UNE seule formule.
-    on change title_w.width { title_w_px = title_w.width; title_span_px = title_span }
-    on change title_win_w { title_clip_px = title_win_w; title_fade_px = title_fade; title_span_px = title_span }
-    // Pont de REQUÊTE (passe 49) : au chargement à chaud rien ne republie
-    // (piège (1) ci-dessus) — si le Luau trouve `title_span_px` à 0 alors que
-    // le titre déborde, il bascule `title_span_req` et cette règle republie
-    // le span (mesuré sonde P1 : une règle `on change` tire sur une écriture
-    // de fact venant du Luau ; le corps de règle lit le let `title_span`).
-    on change title_span_req { title_span_px = title_span }
-
-    // --- Mode Horloge (mode 0) ---
-    text clock.time {
-        at: screen.width * 50%, panel_h_px * 50%
-        anchor: center; size: screen.width * 0.7%
-        weight: 500; color: ink; show: mode == 0
-    }
-    // Date (passe 15) : visible en étendu seulement, MÊME instance, opacité
-    // pilotée par index_opacity (les opacités ne portent pas de ~calm).
-    text clock.date {
-        at: screen.width * 50%, panel_h_px * 50% + screen.width * 0.62%
-        anchor: center; size: screen.width * 0.5%
-        weight: 450; color: subdued
-        opacity: index_opacity
-        show: mode == 0
-    }
-
-    // --- Mode Lecteur (mode 1) ---
-    // Le texte est ancré au centre et décalé de `title_shift` (px). Le fondu de
-    // bord se calcule par lettre : centre de la lettre = décalage du texte +
-    // (rang - (letters-1)/2) * largeur moyenne.
-    text media.title {
-        at: title_cx + title_shift, reader_title_y
-        anchor: center; lines: 1
-        size: reader_title_sz; weight: reader_title_wt; color: ink
-        letter_opacity: clamp((title_win_w * 50% + title_fade - abs(title_shift + (letter + 50% - letters * 50%) * title_w.width / max(letters, 1))) / title_fade, 0, 1)
-        show: mode == 1 and media.length > 0
-        measure: title_w
-    }
-    // Placeholder si aucun lecteur
-    text "Aucune lecture" {
-        at: title_cx, panel_h_px * 50%
-        anchor: center; size: screen.width * 0.7%
-        weight: 500; color: subdued
-        show: mode == 1 and media.length == 0
-    }
-    // Artiste : UNE instance, sort du bas en expanded
-    text media.artist {
-        at: title_cx, reader_artist_y
-        anchor: center; lines: 1
-        size: screen.width * 0.58%; weight: 450; color: subdued
-        opacity: reader_bar_show
-        show: mode == 1 and media.length > 0
-    }
-    // Barre de progression — largeur en % de screen.width, remplissage 0..1
-    let p_y = panel_h_px - screen.width * 0.83%
-    let bar_h = screen.width * 0.16%
-    let bar_r = screen.width * 0.10%
-    let bar_w = screen.width * reader_bar_w_pct
-    box {
-        from: screen.width * 50% - bar_w / 2, p_y
-        size: bar_w, bar_h; corner: bar_r; color: ink
-        opacity: 14% * reader_bar_show
-        show: mode == 1 and media.length > 0
-    }
-    box {
-        from: screen.width * 50% - bar_w / 2, p_y
-        size: bar_w * media_progress, bar_h; corner: bar_r; color: accent
-        opacity: reader_bar_show
-        show: mode == 1 and media.length > 0
-    }
-
-    // ====================================================================
-    // Transport (passe 15 — lecteur complet) : glyphes DESSINÉS (triangles
-    // `path` + barres `box`) — aucune dépendance de police pour des glyphes
-    // privés (risque #80). Les `zone box` sont déclarées APRÈS `hit` (plus
-    // haut dans le fichier) : de deux zones qui se recouvrent, la press va à
-    // la dernière déclarée (dessus, 11-language-reference.md:209/1018), donc
-    // un clic transport ne replie PAS l'île. Garde `while` identique au
-    // `show:` : invisible ne doit jamais rester cliquable (leçon bouton V2).
-    // ====================================================================
-    let btn_sz_w = screen.width * 1.15%        // 22 px à 1920
-    let btn_h = panel_h_px * 13.3%             // 16 px à 120
-    let btn_gap = screen.width * 0.42%         // 8 px
-    let btn_y = panel_h_px * 65%               // 78 à 120
-    let btn_cy = btn_y + btn_h * 50%
-    let btn_total = btn_sz_w * 3 + btn_gap * 2
-    let btn_x0 = title_cx - btn_total / 2
-    let glyph_h = panel_h_px * 10%             // 12 px à 120
-    let glyph_w = screen.width * 0.52%         // 10 px à 1920
-    let glyph_bar_w = screen.width * 0.16%     // 3 px — barre des glyphes prev/next
-    let glyph_gap = screen.width * 0.1%        // 2 px
-    let play_cx = btn_x0 + btn_sz_w + btn_gap + btn_sz_w * 50%
-    let prev_cx = btn_x0 + btn_sz_w * 50%
-    let next_cx = btn_x0 + (btn_sz_w + btn_gap) * 2 + btn_sz_w * 50%
-
-    // Lecture (triangle ▶) quand le lecteur est en pause
-    path {
-        move play_cx - glyph_w * 50%, btn_cy - glyph_h * 50%
-        line play_cx - glyph_w * 50%, btn_cy + glyph_h * 50%
-        line play_cx + glyph_w * 50%, btn_cy
-        close
-        color: ink
-        show: mode == 1 and expanded and media.length > 0 and not media.playing
-    }
-    // Pause (deux barres) quand le lecteur joue
-    box { from: play_cx - glyph_w * 50%, btn_cy - glyph_h * 50%;
-          size: glyph_w * 35%, glyph_h; corner: screen.width * 0.05%; color: ink;
-          show: mode == 1 and expanded and media.length > 0 and media.playing }
-    box { from: play_cx + glyph_w * 15%, btn_cy - glyph_h * 50%;
-          size: glyph_w * 35%, glyph_h; corner: screen.width * 0.05%; color: ink;
-          show: mode == 1 and expanded and media.length > 0 and media.playing }
-
-    // Précédente : |◀ (barre à gauche, triangle pointant à gauche)
-    let prev_l = prev_cx - (glyph_bar_w + glyph_gap + glyph_w) * 50%
-    box { from: prev_l, btn_cy - glyph_h * 50%;
-          size: glyph_bar_w, glyph_h; corner: screen.width * 0.05%; color: ink;
-          show: mode == 1 and expanded and media.length > 0 }
-    path {
-        move prev_l + glyph_bar_w + glyph_gap + glyph_w, btn_cy - glyph_h * 50%
-        line prev_l + glyph_bar_w + glyph_gap + glyph_w, btn_cy + glyph_h * 50%
-        line prev_l + glyph_bar_w + glyph_gap, btn_cy
-        close
-        color: ink
-        show: mode == 1 and expanded and media.length > 0
-    }
-
-    // Suivante : ▶| (triangle pointant à droite, barre à droite)
-    let next_r = next_cx + (glyph_bar_w + glyph_gap + glyph_w) * 50%
-    path {
-        move next_r - glyph_bar_w - glyph_gap - glyph_w, btn_cy - glyph_h * 50%
-        line next_r - glyph_bar_w - glyph_gap - glyph_w, btn_cy + glyph_h * 50%
-        line next_r - glyph_bar_w - glyph_gap, btn_cy
-        close
-        color: ink
-        show: mode == 1 and expanded and media.length > 0
-    }
-    box { from: next_r - glyph_bar_w, btn_cy - glyph_h * 50%;
-          size: glyph_bar_w, glyph_h; corner: screen.width * 0.05%; color: ink;
-          show: mode == 1 and expanded and media.length > 0 }
-
-    // Zones de transport — press dessus (déclarées après `hit`), molette
-    // exclue : elle reste sur `hit` plus bas.
-    zone box media_prev {
-        from: btn_x0, btn_y
-        size: btn_sz_w, btn_h
-        cursor: pointer
-        label: "Piste précédente"
-        show: mode == 1 and expanded and media.length > 0
-    }
-    zone box media_play {
-        from: btn_x0 + btn_sz_w + btn_gap, btn_y
-        size: btn_sz_w, btn_h
-        cursor: pointer
-        label: "Lecture / pause"
-        show: mode == 1 and expanded and media.length > 0
-    }
-    zone box media_next {
-        from: btn_x0 + (btn_sz_w + btn_gap) * 2, btn_y
-        size: btn_sz_w, btn_h
-        cursor: pointer
-        label: "Piste suivante"
-        show: mode == 1 and expanded and media.length > 0
-    }
-    // Seekbar : zone élargie verticalement (une barre de 3 px est
-    // infrappable), centrée sur la barre.
-    zone box seekbar {
-        from: screen.width * 50% - bar_w / 2, p_y - panel_h_px * 2.5%
-        size: bar_w, bar_h + panel_h_px * 5%
-        cursor: pointer
-        label: "Position du morceau"
-        show: mode == 1 and expanded and media.length > 0
-    }
-
-    on press media_prev while mode == 1 and expanded and media.length > 0 { emit media_cmd(0) }
-    on press media_play while mode == 1 and expanded and media.length > 0 { emit media_cmd(1) }
-    on press media_next while mode == 1 and expanded and media.length > 0 { emit media_cmd(2) }
-    on press seekbar while mode == 1 and expanded and media.can_seek {
-        emit seek_to((pointer.x - (screen.width * 50% - bar_w / 2)) / bar_w)
-    }
-
-    // Durée — texte écrit par le Luau ("1:23 / 4:05"), à droite de la barre.
-    // (media.position est figé entre les signaux MPRIS : piège mesuré, la
-    // valeur affichée vient de l'horloge du Luau, cf. island.luau.)
-    // Polices 0.45 % et gap 0.9 % : calibrés pour que le texte reste dans le
-    // flanc oblique à y=104 (mesuré passe 15, les deux copies).
-    text media_time {
-        at: screen.width * 50% + bar_w / 2 + screen.width * 0.9%, p_y
-        anchor: center; lines: 1
-        size: screen.width * 0.45%; weight: 450; color: subdued
-        show: mode == 1 and expanded and media.length > 0
-    }
-
-    // --- Mode Notifications (mode 2) — réel (passe 15) ---
-    // Compact : compteur. Étendu : en-tête + 4 premières lignes (app ·
-    // titre), × par ligne (dismiss_row), « Tout effacer » (clear_notes).
-    // Les icônes d'app compactes sont dessinées avec l'horloge (mode 0).
-    text "Notifications" {
-        at: screen.width * 50%, panel_h_px * 50%
-        anchor: center; size: screen.width * 0.7%
-        weight: 500; color: ink; show: mode == 2 and not expanded
-    }
-    // Compteur : `{notes.count}` = records dans le modèle (borné à max 10),
-    // `notes.total` = reçus (référence:313). Lot 2 : la liste détaillée vit
-    // dans la surface panel_notifications (en fin de scène) — le trapèze
-    // garde le total, compact et étendu.
-    text "{notes.count} notifications" {
-        at: screen.width * 50%, panel_h_px * 50%
-        anchor: center; size: screen.width * 0.55%
-        weight: 450; color: subdued; show: mode == 2
-    }
-
-    // Icônes des applications qui ont noté — mode horloge compact (spec
-    // §6.5 : icônes max 10 puis … ; 4 tiennent dans la capsule 10 %).
-    for m in notes {
-        image m.icon {
-            at: screen.width * 50% + screen.width * 1.6% + m.index * screen.width * 0.94%, panel_h_px * 50% - screen.width * 0.36%
-            size: screen.width * 0.68%, screen.width * 0.68%
-            show: mode == 0 and not expanded and m.index < 4
-        }
-    }
-
-    // --- Mode Appel (mode 3) — états posés par la logique KDE Connect ---
-    text "Appel entrant" {
-        at: screen.width * 50%, panel_h_px * 50%
-        anchor: center; size: screen.width * 0.7%
-        weight: 500; color: warning; show: mode == 3 and call_ringing
-    }
-    text "Appel en cours" {
-        at: screen.width * 50%, panel_h_px * 50%
-        anchor: center; size: screen.width * 0.7%
-        weight: 500; color: ink; show: mode == 3 and call_active and not call_ringing
-    }
-    text "Appel" {
-        at: screen.width * 50%, panel_h_px * 50%
-        anchor: center; size: screen.width * 0.7%
-        weight: 500; color: ink; show: mode == 3 and not call_active and not call_ringing
-    }
-    // Passe 30 — le repli minuterie (4 min) est ANNONCÉ, jamais silencieux :
-    // sans signal D-Bus de fin (raccroché d'un appel répondu), l'île quitte
-    // le mode appel d'elle-même après 4 min (island.luau, call_ended).
-    text "retour auto 4 min" {
-        at: screen.width * 50%, panel_h_px * 50% + panel_h_px * 22%
-        anchor: center; size: screen.width * 0.45%
-        weight: 400; color: subdued; show: mode == 3 and call_active
-    }
-
-    // Bouton Paramètres — flanc droit de la capsule (§7.1 : la capsule est
-    // flanquée de boutons qui font office de panneaux).
-    // V2 : il était `opacity: 0%` mais restait cliquable → un clic dans le vide
-    // à droite de l'île changeait `settings_open` sans que rien ne soit visible.
-    // Il est maintenant visible quand l'île est déployée, et son clic est
-    // conditionné au même état : invisible n'est plus cliquable.
-    let btn_sz = screen.width * 1.25%   // 24 px à 1920
-    box settings_btn {
-        label: "Paramètres"
-        from: screen.width * 50% + screen.width * panel_w_pct / 200% + screen.width * 0.31%, screen.width * 0.31%
-        size: btn_sz, btn_sz; corner: btn_sz / 2; color: subdued
-        opacity: 35% * index_opacity
-        cursor: if(expanded, pointer, default)
-    }
-
-    on toggle            { toggle expanded }
-    // Clic droit : AUCUNE action (consigne utilisateur). Corps vide volontaire :
-    // la seule présence d'UNE règle `press right` pose `right_click_quits=false`
-    // pour toute la scène (compiler.rs:7629 ; doc 11-language-reference.md:1552).
-    // Sans elle, un VRAI clic droit ferme tout le runtime (wayland.rs:1871 :
-    // « emergency exit of a prototype ») — c'était la disparition de l'île.
-    // (La règle vit sur `hit_haut`, avec les zones de la passe 16.)
-    on press settings_btn while expanded { emit settings_launch }
-    on key Escape         { expanded = false }
-    on safe_mode          { expanded = false; settings_open = false; mode = 0 }
-
-    // ====================================================================
-    // PANNEAU NOTIFICATIONS (lot 2) — surface dédiée ouverte en mode 2
-    // étendu ; mécanisme clip/mix de la sonde validée (série replay,
-    // 84/84). Le fond démarre sous le bas de l'île (y = 44) : deux
-    // surfaces distinctes, aucune peinture sous l'île, z-order sans
-    // conséquence. `open:` suit le tuck — la surface se ferme une fois le
-    // repli fini (référence:281-283), jamais avant.
-    // Les surfaces partagent les facts/props/models/rules de la scène
-    // (référence:281) : notes, notif_off, dismiss_row, clear_notes.
-    // ====================================================================
-    surface panel_notifications {
-        size: full, 360
-        anchor: top
-        margin: 0
-        reserve: 0
-        screens: each
-        open: panel_tuck > 0.01
-
-        let pw = screen.width * 30%
-        let ph = 256
-        let pr2 = 20
-        // Les let de la scène racine ne sont pas visibles depuis une surface
-        // nommée (mesuré --check lot 2) — la surface redéclare ses bases.
-        let iw = screen.width * 10%
-        let rt = screen.width * 0.42%
-        let cw = iw + (pw - iw) * panel_tuck
-        let chp = ph * panel_tuck
-        let cx0 = screen.width * 50% - cw / 2
-        let cr = rt + (pr2 - rt) * panel_tuck
-        let dis_x = screen.width * 50% + pw / 2 - 40
-        let dis_sz = 7
-
-        group {
-            opacity: panel_tuck
-            clip inset 2 box { at: cx0 + cw / 2, 44 + chp / 2; size: cw, chp; corner: cr }
-
-            box { from: cx0, 44; size: cw, chp; corner: pr2; color: #10151b; opacity: 85%; glass: 100%; lens: false; shine: pointer; highlight: 55% }
-
-            text "Notifications" {
-                at: screen.width * 50%, 62
-                anchor: center
-                size: screen.width * 0.8%
-                weight: 600
-                color: #f5f7f5
-            }
-
-            text "Aucune notification" {
-                at: screen.width * 50%, 150
-                anchor: center
-                size: screen.width * 0.65%
-                weight: 450
-                color: #c2c7cc
-                show: notes.count == 0
-            }
-
-            for n in notes {
-                text "{n.app} · {n.title}" {
-                    at: screen.width * 50% - pw / 2 + 24, 94 + (n.index - notif_off) * 34
-                    anchor: left center
-                    size: screen.width * 0.7%
-                    weight: 450
-                    color: #f5f7f5
-                    width: pw - 96
-                    lines: 1
-                    show: n.index >= notif_off and n.index < notif_off + 5
-                }
-            }
-
-            repeat k in 0..5 {
-                box { from: dis_x - dis_sz, (94 + (k - notif_off) * 34) - 1; size: dis_sz * 2, 2; rotate: 45deg; color: #c2c7cc; show: notes.count > notif_off + k }
-                box { from: dis_x - dis_sz, (94 + (k - notif_off) * 34) - 1; size: dis_sz * 2, 2; rotate: -45deg; color: #c2c7cc; show: notes.count > notif_off + k }
-            }
-
-            text "Tout effacer" {
-                at: screen.width * 50%, 268
-                anchor: center
-                size: screen.width * 0.65%
-                weight: 500
-                color: #9ed6bd
-                show: notes.count > 0
-            }
-        }
-
-        // Lot 2 : la molette sur le CORPS du panneau ne délivre pas au pin
-        // (scroll sur surface secondaire non routé — mesuré, banc-scroll) ;
-        // la pagination roule sur les tranches de l'ÎLE (voir règles
-        // `on scroll hit_*` de la surface principale) — aucune règle morte ici.
-        zone box hit_panneau { from: screen.width * 50% - pw / 2, 44; size: pw, ph; cursor: pointer; label: "Panneau notifications"; active: mode == 2 and expanded }
-        zone box hit_effacer { from: screen.width * 50% - 70, 254; size: 140, 26; cursor: pointer; label: "Tout effacer"; active: mode == 2 and expanded; show: notes.count > 0 }
-        repeat k in 0..5 {
-            zone box dismiss.$k { from: dis_x - 14, (94 + (k - notif_off) * 34) - 14; size: 28, 28; cursor: pointer; label: "Effacer cette notification"; active: mode == 2 and expanded; show: notes.count > notif_off + k }
-            on press dismiss.$k { emit dismiss_row(k) }
-        }
-        on press hit_effacer { emit clear_notes }
-    }
+    text "… et {notifs_more} de plus" { at: cx, cy - 45 + min(notifs_count, 10) * 15; anchor: center; size: 10; color: mix(#f5f7f5, #1d1d1f, light_t); opacity: 45% * content; show: open and panel == notifs and notifs_more > 0 }
+    text "Aucune notification" { at: cx, cy; anchor: center; size: 11; color: mix(#f5f7f5, #1d1d1f, light_t); opacity: 45% * content; show: open and panel == notifs and notifs_count == 0 }
 }

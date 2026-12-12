@@ -1,0 +1,28 @@
+// probe_blur.plm — mesure du blur réel derrière l'île via capture.pixel (pipette).
+// Échantillonne une ligne de points à l'intérieur du corps de l'île (y=49, compact
+// hc=72 au gap 13) et une ligne témoin hors île (y=200), imprime luma de chaque
+// point → std = indicateur de netteté (haut = net, bas = flouté), recette audit.
+// Usage : pleamar --scene probe_blur.plm --no-hud --seconds 8
+scene ProbeBlur {
+    surface {
+        size: 320, 60
+        anchor: top
+        level: top
+        rate: 30
+        screens: "DP-2"
+    }
+
+    permissions { services: "capture" }   // pipette seule, aucune écriture
+
+    fact capture_ok: number = 0
+    fact pixel_luma: number = 0
+    fact scan_ok: number = 0
+    fact mean_ile: number = 0
+    fact std_ile: number = 0
+    fact mean_hors: number = 0
+    fact std_hors: number = 0
+
+    body { color: #20242a; opacity: 90%
+        box bg { at: 160, 30; size: 320, 60; corner: 12 } }
+    text "probe blur" { at: 160, 30; anchor: center; size: 12; color: #e8eaee }
+}

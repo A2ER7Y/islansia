@@ -1,0 +1,54 @@
+// probe_stripes.plm — mire plein écran (barres 60 px) SOUS les fenêtres (level: bottom).
+scene Stripes {
+    surface {
+        size: full, full
+        anchor: top
+        level: bottom
+        rate: 5
+        screens: "DP-2"
+    }
+
+    box bar0 { from: 0, 0; size: 60, 1440; color: #000000 }
+    box bar1 { from: 60, 0; size: 60, 1440; color: #ffffff }
+    box bar2 { from: 120, 0; size: 60, 1440; color: #000000 }
+    box bar3 { from: 180, 0; size: 60, 1440; color: #ffffff }
+    box bar4 { from: 240, 0; size: 60, 1440; color: #000000 }
+    box bar5 { from: 300, 0; size: 60, 1440; color: #ffffff }
+    box bar6 { from: 360, 0; size: 60, 1440; color: #000000 }
+    box bar7 { from: 420, 0; size: 60, 1440; color: #ffffff }
+    box bar8 { from: 480, 0; size: 60, 1440; color: #000000 }
+    box bar9 { from: 540, 0; size: 60, 1440; color: #ffffff }
+    box bar10 { from: 600, 0; size: 60, 1440; color: #000000 }
+    box bar11 { from: 660, 0; size: 60, 1440; color: #ffffff }
+    box bar12 { from: 720, 0; size: 60, 1440; color: #000000 }
+    box bar13 { from: 780, 0; size: 60, 1440; color: #ffffff }
+    box bar14 { from: 840, 0; size: 60, 1440; color: #000000 }
+    box bar15 { from: 900, 0; size: 60, 1440; color: #ffffff }
+    box bar16 { from: 960, 0; size: 60, 1440; color: #000000 }
+    box bar17 { from: 1020, 0; size: 60, 1440; color: #ffffff }
+    box bar18 { from: 1080, 0; size: 60, 1440; color: #000000 }
+    box bar19 { from: 1140, 0; size: 60, 1440; color: #ffffff }
+    box bar20 { from: 1200, 0; size: 60, 1440; color: #000000 }
+    box bar21 { from: 1260, 0; size: 60, 1440; color: #ffffff }
+    box bar22 { from: 1320, 0; size: 60, 1440; color: #000000 }
+    box bar23 { from: 1380, 0; size: 60, 1440; color: #ffffff }
+    box bar24 { from: 1440, 0; size: 60, 1440; color: #000000 }
+    box bar25 { from: 1500, 0; size: 60, 1440; color: #ffffff }
+    box bar26 { from: 1560, 0; size: 60, 1440; color: #000000 }
+    box bar27 { from: 1620, 0; size: 60, 1440; color: #ffffff }
+    box bar28 { from: 1680, 0; size: 60, 1440; color: #000000 }
+    box bar29 { from: 1740, 0; size: 60, 1440; color: #ffffff }
+    box bar30 { from: 1800, 0; size: 60, 1440; color: #000000 }
+    box bar31 { from: 1860, 0; size: 60, 1440; color: #ffffff }
+    box bar32 { from: 1920, 0; size: 60, 1440; color: #000000 }
+    box bar33 { from: 1980, 0; size: 60, 1440; color: #ffffff }
+    box bar34 { from: 2040, 0; size: 60, 1440; color: #000000 }
+    box bar35 { from: 2100, 0; size: 60, 1440; color: #ffffff }
+    box bar36 { from: 2160, 0; size: 60, 1440; color: #000000 }
+    box bar37 { from: 2220, 0; size: 60, 1440; color: #ffffff }
+    box bar38 { from: 2280, 0; size: 60, 1440; color: #000000 }
+    box bar39 { from: 2340, 0; size: 60, 1440; color: #ffffff }
+    box bar40 { from: 2400, 0; size: 60, 1440; color: #000000 }
+    box bar41 { from: 2460, 0; size: 60, 1440; color: #ffffff }
+    box bar42 { from: 2520, 0; size: 60, 1440; color: #000000 }
+}

@@ -1,0 +1,26 @@
+// probe_notifications.plm — banc de vérification du mode Notifs : mêmes déclarations
+// et même logique que l'île (sys.watch "notifications" → model + facts), mais sur un
+// bus D-Bus PRIVÉ (dbus-daemon --session --fork) : pleamar y détient bien
+// org.freedesktop.Notifications sans déranger plasmashell. Lecture seule du point de
+// vue du système : les notifs envoyées sur ce bus sont jetables.
+// Usage : pleamar --scene probe_notifications.plm --no-hud --seconds 8 \
+//           --record notifs_count,notifs_more
+scene ProbeNotifs {
+    surface {
+        size: 320, 60
+        anchor: top
+        level: top
+        rate: 30
+        screens: "DP-2"
+    }
+
+    permissions { services: "notifications", "notifications.*" }   // keep = écoute + durée
+
+    model notifs max 10 { id: number; app: text; title: text; body: text }
+    fact notifs_count: number = 0
+    fact notifs_more: number = 0
+
+    body { color: #20242a; opacity: 90%
+        box bg { at: 160, 30; size: 320, 60; corner: 12 } }
+    text "probe notifs" { at: 160, 30; anchor: center; size: 12; color: #e8eaee }
+}

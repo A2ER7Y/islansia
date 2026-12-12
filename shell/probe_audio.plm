@@ -1,0 +1,27 @@
+// probe_audio.plm — banc de vérification §13.3/§14.1 : services natifs pleamar
+// media / audio / audio.level. Lecture seule, aucune commande envoyée aux players.
+// Usage : pleamar --scene probe_audio.plm --no-hud --seconds 6 \
+//           --record mp.playing,mp.player,mp.title,mp.artist,mp.position,snd.volume,snd.muted,vu.level
+scene ProbeAudio {
+    surface {
+        size: 320, 60
+        anchor: top
+        level: top
+        rate: 30                 // audio.level monte à 30 rapports/s
+        screens: "DP-2"
+    }
+
+    permissions { services: "media", "audio", "audio.level" }   // écoute seule, zéro commande
+
+    model players_l max 12 { id: text; name: text; playing: bool; chosen: bool }
+    model devs max 8 { id: text; name: text; default: bool }
+    model streams max 16 { id: text; name: text; volume: number; muted: bool; playing: bool }
+
+    service media as mp { playing: bool; title: text; artist: text; album: text; length: number; position: number; can_seek: bool; player: text; players: players_l }
+    service audio as snd { volume: number; muted: bool; outputs: devs; inputs: devs; apps: streams }
+    service audio.level as vu { level: number }
+
+    body { color: #20242a; opacity: 90%
+        box bg { at: 160, 30; size: 320, 60; corner: 12 } }
+    text "probe audio" { at: 160, 30; anchor: center; size: 12; color: #e8eaee }
+}
