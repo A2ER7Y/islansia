@@ -223,6 +223,17 @@ impl Banc {
         fs::write(dossier.join("pleamar.pid"), format!("{contenu}\n")).unwrap();
     }
 
+    /// Chemin du manifeste d'instance (P3-6) dans l'état du banc.
+    fn manifeste(&self) -> PathBuf {
+        self.chemin("state/islansia/instance.json")
+    }
+
+    fn ecrire_manifeste(&self, contenu: &str) {
+        let dossier = self.chemin("state/islansia");
+        fs::create_dir_all(&dossier).unwrap();
+        fs::write(self.manifeste(), contenu).unwrap();
+    }
+
     /// PID de chaque faux pleamar lancé avec `--scene`, dans l’ordre.
     fn faux_pleamar(&self) -> Vec<u32> {
         fs::read_to_string(self.chemin("runtime/faux-pleamar-pids"))
@@ -665,4 +676,232 @@ fn shell_d_une_autre_session_ignore() {
     assert_eq!(banc.arreter(), ARRETE);
     assert_eq!(banc.fin(lancement).code(), Some(0));
     assert!(vivant(autre));
+}
+
+// ── P3-6 (passe 46) : manifeste d'instance RuntimeInstance ──────────────────
+
+#[test]
+fn manifeste_ecrit_au_lancement_et_retire_au_stop() {
+    let mut banc = Banc::nouveau();
+    let lancement = banc.lancer(|_| {});
+    banc.attendre_pret(lancement);
+    let (pid, debut) = banc.enregistrement().expect("enregistrement absent");
+    let manifeste = banc.manifeste();
+    assert!(manifeste.is_file(), "manifeste absent au lancement");
+    #[cfg(unix)]
+    {
+        let mode = fs::metadata(&manifeste).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "manifeste non privé");
+    }
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&manifeste).unwrap()).unwrap();
+    assert_eq!(json["format"], 1);
+    assert_eq!(json["launcher"], "launch");
+    assert_eq!(json["scene"], "island.plm");
+    assert_eq!(json["stem"], "island");
+    assert_eq!(json["pleamar"]["pid"], pid);
+    assert_eq!(json["pleamar"]["start_ticks"], debut.to_string());
+    assert!(json["pleamar"]["started_at_unix_ms"].as_u64().unwrap() > 1_600_000_000_000);
+    // Binaire = vérité vivante /proc/<pid>/exe (le faux pleamar est un
+    // script bash : son exe est l'interpréteur) — jamais vide.
+    assert!(!json["pleamar"]["binary"].as_str().unwrap().is_empty());
+    // Aucun pont dans ce banc (le faux pleamar ne démarre pas islansia-cava).
+    assert_eq!(json.get("pont"), None);
+    assert_eq!(json["generation_pointer"], "current.json");
+    let socket = json["socket_ipc"].as_str().unwrap();
+    assert!(socket.ends_with("/pleamar/island.sock"), "{socket}");
+    let runtime = banc.chemin("runtime").display().to_string();
+    assert_eq!(json["environment"]["WAYLAND_DISPLAY"], "wayland-banc");
+    assert_eq!(json["environment"]["XDG_RUNTIME_DIR"], runtime);
+    assert_eq!(
+        json["environment"]["DBUS_SESSION_BUS_ADDRESS"],
+        format!("unix:path={runtime}/bus")
+    );
+    // status : constat du manifeste sur STDERR, stdout EXACT.
+    let sortie = banc.executer(&["status"]);
+    assert_eq!(texte(&sortie.stdout).trim(), ACTIF);
+    let erreurs = texte(&sortie.stderr);
+    assert!(
+        erreurs.contains(&format!("manifeste d'instance : île pid {pid} (vivante)")),
+        "{erreurs}"
+    );
+    // stop : le manifeste est retiré avec l'instance.
+    assert_eq!(banc.arreter(), ARRETE);
+    assert!(!vivant(pid));
+    assert!(banc.enregistrement_absent());
+    assert!(!manifeste.exists(), "manifeste conservé au stop");
+    assert_eq!(banc.fin(lancement).code(), Some(0));
+    // status : plus aucune vue manifeste (stdout inchangé).
+    let sortie = banc.executer(&["status"]);
+    assert_eq!(texte(&sortie.stdout).trim(), INACTIF);
+    assert!(!texte(&sortie.stderr).contains("manifeste d'instance"));
+}
+
+#[test]
+fn relance_met_a_jour_le_manifeste() {
+    let mut banc = Banc::nouveau();
+    let premier = banc.lancer(|_| {});
+    banc.attendre_pret(premier);
+    let (premier_pid, _) = banc.enregistrement().unwrap();
+    assert_eq!(banc.arreter(), ARRETE);
+    assert_eq!(banc.fin(premier).code(), Some(0));
+    let second = banc.lancer(|_| {});
+    banc.attendre_pret(second);
+    let (second_pid, second_debut) = banc.enregistrement().unwrap();
+    assert_ne!(second_pid, premier_pid);
+    let json: serde_json::Value =
+        serde_json::from_slice(&fs::read(banc.manifeste()).unwrap()).unwrap();
+    assert_eq!(json["pleamar"]["pid"], second_pid);
+    assert_eq!(json["pleamar"]["start_ticks"], second_debut.to_string());
+    assert_eq!(banc.arreter(), ARRETE);
+    assert_eq!(banc.fin(second).code(), Some(0));
+}
+
+#[test]
+fn stop_reconcilie_l_ile_designee_par_le_manifeste() {
+    let mut banc = Banc::nouveau();
+    let lancement = banc.lancer(|_| {});
+    banc.attendre_pret(lancement);
+    let (pid, _) = banc.enregistrement().unwrap();
+    // Le record disparaît (perte, nettoyage externe) : l'île reste vivante et
+    // manifestée.
+    fs::remove_file(banc.chemin("state/islansia/pleamar.pid")).unwrap();
+    assert_eq!(banc.statut(), INACTIF);
+    // Le stop réconcilie par le manifeste : identité /proc complète vérifiée
+    // (instant + profil cwd/cmdline) avant tout signal.
+    assert_eq!(banc.arreter(), ARRETE);
+    assert!(!vivant(pid), "l'île réconciliée ne survit pas au stop");
+    assert!(banc.enregistrement_absent());
+    assert!(
+        !banc.manifeste().exists(),
+        "manifeste conservé après réconciliation"
+    );
+    // Le faux pleamar piège TERM et sort 0 : le lanceur se termine proprement.
+    assert_eq!(banc.fin(lancement).code(), Some(0));
+}
+
+#[test]
+fn stop_sans_record_sans_manifeste_refuse_inchange() {
+    let banc = Banc::nouveau();
+    let sortie = banc.executer(&["stop"]);
+    assert_eq!(sortie.status.code(), Some(2));
+    assert!(texte(&sortie.stderr).contains("aucune instance enregistrée"));
+    assert!(!banc.manifeste().exists());
+}
+
+#[test]
+fn manifeste_perime_ou_etranger_ne_cree_aucune_autorite() {
+    let mut banc = Banc::nouveau();
+    // Cas 1 : manifeste décrivant une instance MORTE (pid jamais vivant).
+    banc.ecrire_manifeste(
+        r#"{"format":1,"launcher":"launch","scene":"island.plm","stem":"island",
+            "pleamar":{"pid":4242,"start_ticks":"1","started_at_unix_ms":1,"binary":"pleamar"},
+            "generation_pointer":"current.json","environment":{}}"#,
+    );
+    let sortie = banc.executer(&["stop"]);
+    assert_eq!(
+        sortie.status.code(),
+        Some(2),
+        "manifeste périmé : aucune autorité"
+    );
+    assert!(texte(&sortie.stderr).contains("aucune instance enregistrée"));
+    assert!(
+        banc.manifeste().exists(),
+        "manifeste périmé conservé (diagnostic)"
+    );
+    // Cas 2 : manifeste décrivant un processus VIVANT qui n'est PAS une île
+    // de ce lanceur (pid réemployé par un autre programme) — jamais visé.
+    let mut sleep = Command::new("sleep");
+    sleep.arg("30");
+    let etranger = banc.auxiliaire(sleep);
+    banc.ecrire_manifeste(&format!(
+        r#"{{"format":1,"launcher":"launch","scene":"island.plm","stem":"island",
+            "pleamar":{{"pid":{etranger},"start_ticks":"{}","started_at_unix_ms":1,"binary":"sleep"}},
+            "generation_pointer":"current.json","environment":{{}}}}"#,
+        demarrage(etranger)
+    ));
+    let sortie = banc.executer(&["stop"]);
+    assert_eq!(
+        sortie.status.code(),
+        Some(2),
+        "processus étranger jamais signalé"
+    );
+    assert!(vivant(etranger));
+    assert!(banc.manifeste().exists());
+    // status : le manifeste est annoncé « vivante » (l'identité /proc CORRESPOND
+    // pour l'instant /proc) — mais le profil d'île refuse le processus étranger
+    // au stop : la vue est honnête, l'autorité reste le profil complet.
+    assert_eq!(banc.statut(), INACTIF);
+}
+
+#[test]
+fn manifeste_corrompu_traite_comme_absent_et_jamais_efface_par_le_stop() {
+    let mut banc = Banc::nouveau();
+    let lancement = banc.lancer(|_| {});
+    banc.attendre_pret(lancement);
+    let (pid, _) = banc.enregistrement().unwrap();
+    banc.ecrire_manifeste("manifeste tronqué {");
+    let sortie = banc.executer(&["status"]);
+    assert_eq!(texte(&sortie.stdout).trim(), ACTIF);
+    assert!(!texte(&sortie.stderr).contains("manifeste d'instance"));
+    // Le stop agit par le record (autorité) et ne supprime JAMAIS un
+    // manifeste qu'il ne peut pas interpréter.
+    assert_eq!(banc.arreter(), ARRETE);
+    assert!(!vivant(pid));
+    assert!(
+        banc.manifeste().exists(),
+        "manifeste illisible jamais effacé"
+    );
+    banc.tuer_faux_pleamar_restants();
+}
+
+#[test]
+fn manifeste_piege_ne_fuite_pas_dans_debug_report() {
+    let mut banc = Banc::nouveau();
+    let lancement = banc.lancer(|_| {});
+    banc.attendre_pret(lancement);
+    let (pid, _) = banc.enregistrement().unwrap();
+    // Manifeste ALTÉRÉ mais conforme au schéma : valeur piège dans une
+    // variable de la liste fermée + clés hostiles.
+    banc.ecrire_manifeste(
+        r#"{"format":1,"launcher":"launch","scene":"island.plm","stem":"island",
+            "pleamar":{"pid":4242,"start_ticks":"1","started_at_unix_ms":1,"binary":"/banc/pleamar-secret"},
+            "generation_pointer":"current.json",
+            "environment":{
+                "WAYLAND_DISPLAY":"/home/alice-banc/secret-chemin wayland",
+                "PASSWORD":"hunter2-banc",
+                "TOKEN":"jeton-secret-banc"
+            }}"#,
+    );
+    let sortie = banc.executer(&["debug-report"]);
+    assert_eq!(sortie.status.code(), Some(0));
+    let rapport = texte(&sortie.stdout);
+    for attendu in [
+        "instance_manifest : present",
+        "instance_lanceur : launch",
+        "instance_pleamar : present",
+        "instance_pont : absent",
+        "instance_environnement : wayland_display",
+    ] {
+        assert!(rapport.contains(attendu), "{attendu} absent");
+    }
+    for fuite in [
+        "alice-banc",
+        "secret-chemin",
+        "hunter2-banc",
+        "jeton-secret-banc",
+        "PASSWORD",
+        "TOKEN",
+        "pleamar-secret",
+    ] {
+        assert!(!rapport.contains(fuite), "fuite : {fuite}");
+    }
+    // L'île réelle reste gérée par son record (le manifeste piégé décrit un
+    // autre pid et n'est jamais effacé par le stop).
+    assert_eq!(banc.arreter(), ARRETE);
+    assert!(!vivant(pid));
+    assert!(
+        banc.manifeste().exists(),
+        "manifeste d'une autre identité conservé"
+    );
+    assert_eq!(banc.fin(lancement).code(), Some(0));
 }

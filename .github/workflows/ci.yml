@@ -27,15 +27,23 @@ jobs:
         run: cargo test --workspace --locked
       - name: Refuser les avertissements Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Vérifier le lanceur et le banc de session jetable
+      # Passe 27 (action 10) : le gate local vérifie `islansia.sh scripts/*.sh` ;
+      # le glob couvre exactement les 7 scripts shell (session_jetable,
+      # session-manuelle, test_moteur_titre, test_zones_clic, test_config_bridge,
+      # test_cava_tmpfs — plus tout futur .sh ajouté à scripts/), les .py en
+      # sont exclus par le motif.
+      - name: Syntaxe shell de tous les scripts (bash -n + shellcheck)
         run: |
-          bash -n islansia.sh
-          bash -n scripts/session_jetable.sh
-          shellcheck islansia.sh scripts/session_jetable.sh
+          bash -n islansia.sh scripts/*.sh
+          shellcheck islansia.sh scripts/*.sh
       - name: Installer le validateur JSON Schema
         run: python3 -m pip install --requirement requirements-dev.txt
       - name: Valider les artefacts sans session graphique
         run: python3 scripts/validate_artifacts.py
+      # Passe 27 (action 10) : la porte de release de la matrice (passe 25) est
+      # vérifiée par ses propres tests — même job, ordre du gate local (item 7).
+      - name: Tester la porte de release (test_validate_artifacts.py)
+        run: python3 scripts/test_validate_artifacts.py
 
   parametres:
     runs-on: ubuntu-latest
@@ -58,6 +66,24 @@ jobs:
       - name: Refuser les avertissements Clippy
         run: cargo clippy --manifest-path crates/islansia-settings/Cargo.toml --locked --all-targets -- -D warnings
 
+  # Passe 27 (action 10) : islansia-cava est EXCLU du workspace (Cargo.toml
+  # `exclude`) — `cargo test --workspace` ne le couvre jamais ; il a son propre
+  # Cargo.lock et exige rust-version 1.80 (rust-toolchain.toml du dépôt = 1.65.0,
+  # trop vieux) : le +stable explicite est celui du gate local, mot pour mot.
+  islansia-cava:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Vérifier le formatage (crate hors du fmt --all du workspace)
+        run: cargo +stable fmt --manifest-path crates/islansia-cava/Cargo.toml -- --check
+      - name: Exécuter les tests de la crate (verrou propre)
+        run: cargo +stable test --manifest-path crates/islansia-cava/Cargo.toml --locked
+      - name: Refuser les avertissements Clippy (toolchain stable)
+        run: cargo +stable clippy --manifest-path crates/islansia-cava/Cargo.toml --locked --all-targets -- -D warnings
+
   scenes-pleamar:
     runs-on: ubuntu-latest
     steps:
@@ -77,8 +103,80 @@ jobs:
           test "$(git rev-parse HEAD)" = "$commit"
           cargo build --release --locked
       - name: Valider les scènes avec ce binaire
+        # dock-maquette.plm (passe 27) est une scène OUVERTE : --check doit
+        # passer. palette.plm est une BIBLIOTHÈQUE (`library`, importée par
+        # island.plm et dock-maquette.plm) : un --check direct répond exit 1
+        # « it is not opened, it is imported from a scene » — comportement
+        # ATTENDU, elle est donc validée par transitivité via l'import des deux
+        # scènes ci-dessous et ne figure PAS dans la liste des --check.
         run: |
           pleamar="$RUNNER_TEMP/pleamar/target/release/pleamar"
           "$pleamar" --version
           "$pleamar" --check shell/island.plm
           "$pleamar" --check shell/safe-mode.plm
+          "$pleamar" --check shell/dock-maquette.plm
+      - name: Publier le binaire pour le job harnais-pleamar
+        uses: actions/upload-artifact@v4
+        with:
+          name: pleamar-bin
+          path: ${{ runner.temp }}/pleamar/target/release/pleamar
+          if-no-files-found: error
+          retention-days: 1
+
+  # Passe 27 (action 10) : harnais runtime exécutés À TRAVERS pleamar réel.
+  # En CI hébergée ils ne peuvent pas tourner honnêtement : pleamar exige un
+  # compositeur layer-shell (weston headless est insuffisant — mesure passe 18)
+  # et le banc exécutable du projet est scripts/session_jetable.sh sur KWin
+  # virtuel + GPU (TODO #5, explicitement hors CI). Ce job est donc un SKIP
+  # DOCUMENTÉ : sans socket Wayland, il s'arrête avec ::warning:: (annotation
+  # visible sur le run) et un résumé qui documente l'activation — jamais un
+  # vert mensonger. Sur un runner branché à un KWin réel (self-hosted GPU),
+  # le MÊME job exécute les quatre harnais sans modifier la CI : la présence
+  # du socket Wayland est le seul changeur, ISLANSIA_TEST_SCREEN doit alors
+  # être définie au nom de la sortie du runner.
+  harnais-pleamar:
+    needs: scenes-pleamar
+    runs-on: ubuntu-latest
+    env:
+      # Override de rust-toolchain.toml (1.65.0) : le harnais test_cava_tmpfs
+      # compile islansia-cava au besoin, et cette crate exige rust-version 1.80.
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: pleamar-bin
+          path: pleamar-bin
+      - name: Installer les dépendances d’exécution (libs pleamar + bus D-Bus privé)
+        # dbus-run-session : fourni par dbus-daemon sur noble 24.04 (dbus-x11
+        # dépend de lui) — l'installeur dbus-x11 garantit le binaire.
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libxkbcommon0 libpam0g dbus-x11
+      - name: Exécuter les harnais si un socket Wayland existe (sinon skip documenté)
+        run: |
+          pleamar="$PWD/pleamar-bin/pleamar"
+          chmod +x "$pleamar"
+          "$pleamar" --version
+          WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0}
+          XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+          if [ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; then
+            {
+              echo "SKIP DOCUMENTÉ — harnais runtime non exécutés : aucun socket Wayland sur ce runner."
+              echo ""
+              echo "Pleamar exige un compositeur layer-shell (weston headless insuffisant, mesure passe 18) ; le banc exécutable du projet est scripts/session_jetable.sh sur KWin virtuel + GPU (TODO #5, hors CI)."
+              echo ""
+              echo "Activation future (runner self-hosted GPU branché à KWin) : définir ISLANSIA_TEST_SCREEN (nom de sortie du runner), puis :"
+              echo "- dbus-run-session -- bash scripts/test_config_bridge.sh"
+              echo "- dbus-run-session -- bash scripts/test_cava_tmpfs.sh (ISLANSIA_CAVA compilé par le harnais)"
+              echo "- dbus-run-session -- bash scripts/test_moteur_titre.sh"
+              echo "- dbus-run-session -- bash scripts/test_zones_clic.sh"
+            } | tee "$GITHUB_STEP_SUMMARY"
+            echo "::warning::SKIP harnais runtime : aucun socket Wayland — compositeur layer-shell requis, banc KWin TODO #5 (voir résumé du run)."
+            exit 0
+          fi
+          dbus-run-session -- bash scripts/test_config_bridge.sh
+          dbus-run-session -- bash scripts/test_cava_tmpfs.sh
+          dbus-run-session -- bash scripts/test_moteur_titre.sh
+          dbus-run-session -- bash scripts/test_zones_clic.sh

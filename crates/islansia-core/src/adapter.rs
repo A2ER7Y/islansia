@@ -56,7 +56,9 @@ pub struct UnavailableAdapter {
 impl UnavailableAdapter {
     pub fn new(kind: CompositorKind) -> Self {
         let support = match kind {
-            CompositorKind::Hyprland | CompositorKind::KdePlasma => SupportLevel::Specified,
+            CompositorKind::Hyprland | CompositorKind::KdePlasma => {
+                SupportLevel::ImplementedUnvalidated
+            }
             CompositorKind::Denial => SupportLevel::ExperimentalDegraded,
             CompositorKind::PleamarWm => SupportLevel::Experimental,
             CompositorKind::Unknown => SupportLevel::Unknown,
@@ -120,7 +122,7 @@ impl MockAdapter {
             CompositorKind::Denial => SupportLevel::ExperimentalDegraded,
             CompositorKind::PleamarWm => SupportLevel::Experimental,
             CompositorKind::Unknown => SupportLevel::Unknown,
-            _ => SupportLevel::Specified,
+            _ => SupportLevel::ImplementedUnvalidated,
         };
         let mut capabilities = CapabilitySet::unknown(kind, support);
         for capability in [Capability::Workspaces, Capability::ConfigSuspendRestore] {

@@ -193,6 +193,23 @@ pub struct PositionEstimator {
     duration_ms: Option<u64>,
 }
 
+/// Marge au-delà de la durée dans laquelle une position MPRIS reste
+/// crédible (lecteurs imprécis près de la fin) ; au-delà, la donnée est
+/// jugée aberrante. Même politique que la garde Luau de island.luau
+/// (P2-6, passe 38 : `POSITION_MARGIN_S = 5`).
+pub const POSITION_TOLERANCE_MS: u64 = 5_000;
+
+/// Une observation MPRIS au-delà de durée + marge est aberrante : l'appelant
+/// la refuse et CONSERVE son estimation courante (la barre ne saute pas).
+/// Sans durée connue, toute position est crédible (`u64` exclut déjà le
+/// négatif et le NaN). Garde P2-6 — miroir de `plausible()` côté Luau.
+pub fn is_plausible(position_ms: u64, duration_ms: Option<u64>) -> bool {
+    match duration_ms {
+        Some(duration) => position_ms <= duration.saturating_add(POSITION_TOLERANCE_MS),
+        None => true,
+    }
+}
+
 impl PositionEstimator {
     pub fn new(
         position_ms: u64,
@@ -226,15 +243,37 @@ impl PositionEstimator {
         self.playing = playing;
     }
 
-    /// Après veille/reprise, l’horloge murale n’est jamais extrapolée : l’appelant
-    /// fournit une position MPRIS fraîche.
+    /// Re-ancrage défendu (garde P2-6) : une observation aberrante (au-delà
+    /// de durée + marge) est REFUSÉE et l'estimation courante conservée —
+    /// retourne `true` si l'observation a été acceptée. Le ré-ancrage brut
+    /// reste disponible via `resync` pour un appelant qui a déjà validé.
+    pub fn resync_checked(&mut self, position_ms: u64, monotonic_ms: u64, playing: bool) -> bool {
+        if !is_plausible(position_ms, self.duration_ms) {
+            return false;
+        }
+        self.resync(position_ms, monotonic_ms, playing);
+        true
+    }
+
+    /// Changement de durée SEUL (ré-édition des métadonnées, stream dont la
+    /// durée se précise) : la base d'extrapolation n'est PAS réinitialisée —
+    /// seule la borne change (garde P2-6). Un vrai changement de piste passe
+    /// par `resync_checked` avec la position fraîche de la nouvelle piste.
+    pub fn set_duration(&mut self, duration_ms: Option<u64>) {
+        self.duration_ms = duration_ms;
+    }
+
+    /// Après veille/reprise, l'horloge murale n'est jamais extrapolée : l'appelant
+    /// fournit une position MPRIS fraîche (re-lue au réveil — mpris.rs:186 côté
+    /// amont) ; une position fraîche ABERRANTE est refusée (garde P2-6) et
+    /// l'estimation d'avant la veille conservée — retourne `true` si acceptée.
     pub fn resume_from_suspend(
         &mut self,
         fresh_position_ms: u64,
         monotonic_ms: u64,
         playing: bool,
-    ) {
-        self.resync(fresh_position_ms, monotonic_ms, playing);
+    ) -> bool {
+        self.resync_checked(fresh_position_ms, monotonic_ms, playing)
     }
 
     pub fn needs_recalibration(&self, monotonic_ms: u64, interval_ms: u64) -> bool {
@@ -418,5 +457,57 @@ mod tests {
         assert_eq!(selector.active(), Some("player-b"));
         selector.remove("player-b");
         assert_eq!(selector.active(), None);
+    }
+
+    // ---- Gardes P2-6 (passe 38) — miroir des scénarios du harnais
+    // scripts/test_mpris_gardes.sh ----
+
+    #[test]
+    fn position_aberrante_refusee_et_ancre_conservee() {
+        let mut estimator = PositionEstimator::new(40_000, 1_000, false, Some(200_000));
+        // Au-delà de durée + marge : refusée, l'estimation ne bouge pas (G1b).
+        assert!(!estimator.resync_checked(999_999_000, 2_000, true));
+        assert_eq!(estimator.position(3_000), 40_000);
+        // Dans la durée : acceptée (G1e).
+        assert!(estimator.resync_checked(50_000, 2_000, true));
+        assert_eq!(estimator.position(3_000), 51_000);
+        // Borne exacte de la marge : durée + 5 000 ms inclus, au-delà refusé.
+        assert!(is_plausible(205_000, Some(200_000)));
+        assert!(!is_plausible(205_001, Some(200_000)));
+        // Sans durée connue, toute position est crédible.
+        assert!(is_plausible(u64::MAX, None));
+    }
+
+    #[test]
+    fn changement_de_duree_seul_ne_reinitialise_pas() {
+        let mut estimator = PositionEstimator::new(40_000, 0, true, Some(60_000));
+        // Longueur seule 60 s → 200 s : la base est conservée (G3).
+        estimator.set_duration(Some(200_000));
+        assert_eq!(estimator.position(1_000), 41_000);
+        // La nouvelle borne s'applique à l'extrapolation (G2 plafond).
+        estimator.set_duration(Some(45_000));
+        assert_eq!(estimator.position(10_000), 45_000);
+    }
+
+    #[test]
+    fn extrapolation_plafonnee_a_la_duree_et_pas_en_pause() {
+        // Borne haute : jamais au-delà de la durée.
+        let estimator = PositionEstimator::new(59_000, 0, true, Some(60_000));
+        assert_eq!(estimator.position(60_000), 60_000);
+        // En pause, l'horloge n'extrapole plus (G2b : immobilité exacte).
+        let paused = PositionEstimator::new(40_000, 0, false, Some(200_000));
+        assert_eq!(paused.position(150_000), 40_000);
+    }
+
+    #[test]
+    fn reprise_sur_position_fraiche_aberrante_refusee() {
+        let mut estimator = PositionEstimator::new(40_000, 0, false, Some(200_000));
+        // Position « fraîche » aberrante au réveil : refusée, l'estimation
+        // d'avant la veille est conservée (garde 4).
+        assert!(!estimator.resume_from_suspend(999_999_000, 5_000, true));
+        assert_eq!(estimator.position(5_100), 40_000);
+        // Vérité fraîche crédible : acceptée et re-ancrée (G6).
+        assert!(estimator.resume_from_suspend(75_000, 5_000, true));
+        assert_eq!(estimator.position(5_100), 75_100);
     }
 }

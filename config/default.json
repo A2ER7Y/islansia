@@ -79,5 +79,7 @@
     "minimum_luminance": 0.08,
     "minimum_contrast": 4.5,
     "high_contrast": false
-  }
+  },
+  "panel_variant": "a",
+  "panel_lens_path": ""
 }

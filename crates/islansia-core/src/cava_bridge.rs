@@ -1,7 +1,8 @@
 //! Pont CAVA → Color Engine : capture de spectre audio en temps réel.
 //!
 //! Ce module lance `cava` en subprocess avec une configuration temporaire
-//! (16 bandes, source pipewire, sortie raw 16-bit little-endian sur stdout),
+//! (16 bandes, source pipewire, sortie raw binaire 16-bit little-endian —
+//! hauteurs de barres NON SIGNÉES, mesure passe 42),
 //! lit la sortie standard frame par frame, normalise chaque bande en 0.0–1.0,
 //! convertit les énergies en [`ColorToken`] via [`super::color::tokens_from_bands`]
 //! et expose le résultat dans un buffer thread-safe.
@@ -18,7 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Tampon partagé contenant les derniers [`ColorToken`] calculés.
 ///
@@ -30,7 +31,9 @@ pub type ColorBuffer = Arc<Mutex<Vec<ColorToken>>>;
 /// Largeur fixe du spectre : 16 bandes (basses → aigus).
 pub const BAND_COUNT: usize = 16;
 
-/// Taille d'une frame brute en octets : 16 bandes × i16 (2 octets).
+/// Taille d'une frame brute en octets : 16 bandes × 2 octets (u16 LE — mesure
+/// passe 42 ; le décodage actuel lit `i16`, voir
+/// `trame_reelle_mesuree_distingue_i16_de_u16`).
 const FRAME_BYTES: usize = BAND_COUNT * 2;
 
 /// Luminance minimale passée à [`tokens_from_bands`] pour garantir
@@ -42,8 +45,20 @@ const DEFAULT_MINIMUM_LUMINANCE: f64 = 0.08;
 ///
 /// - 16 bandes (basses → aigus)
 /// - source = pipewire (utilise le périphérique audio par défaut)
-/// - sortie brute signée 16-bit little-endian sur stdout
+/// - sortie brute NON SIGNÉE 16-bit little-endian (hauteurs de barres
+///   0..65535 — `output/raw.c` v0.10.2 borne à 2^16-1 puis écrit 2 octets ;
+///   mesure passe 42)
 /// - pas de smoothing pour une réactivité maximale
+///
+/// # ATTENTION — mesure passe 42 (2026-11-14), module NON VIVANT
+///
+/// Aucun binaire n'appelle [`start_bridge`] (le pont de production est le
+/// crate `islansia-cava`, chemin ascii). Si ce chemin était un jour
+/// réintroduit : `data_format` absent = binaire u16 LE NON SIGNÉ (le
+/// décodage `i16` de [`decode_frame`] est FAUX pour les hauteurs > 32767) ;
+/// sans `channels = mono`, le défaut stéréo inverse l'ordre des bandes
+/// (miroir, graves au centre — doc embarquée :153-154, mesuré) ; cava peut
+/// ajouter un échappement « \x1b]0;cava\x07 » en fin de flux.
 const CAVA_CONFIG: &str = "\
 [general]\n\
 framerate = 60\n\
@@ -91,8 +106,26 @@ fn write_temp_config() -> Result<std::path::PathBuf> {
     Ok(path)
 }
 
+/// (cfg(test)) Fabrique de processus de remplacement pour [`spawn_cava`] :
+/// le test de contrat de `start_bridge` injecte un « cava factice » qui
+/// écrit une trame raw déterministe sur stdout, sans dépendre du binaire
+/// cava réel ni de pipewire.
+#[cfg(test)]
+type FabriqueCava = fn() -> Result<Child>;
+
+#[cfg(test)]
+static SURCHARGE_SPAWN: Mutex<Option<FabriqueCava>> = Mutex::new(None);
+
 /// Lance `cava` avec la configuration indiquée et retourne le handle enfant.
 fn spawn_cava(config_path: &std::path::Path) -> Result<Child> {
+    #[cfg(test)]
+    {
+        if let Ok(garde) = SURCHARGE_SPAWN.lock() {
+            if let Some(fabrique) = *garde {
+                return fabrique();
+            }
+        }
+    }
     Command::new("cava")
         .arg("-p")
         .arg(config_path)
@@ -124,8 +157,21 @@ fn kill_cava(child: &mut Child) {
 
 /// Décode une frame brute de 32 octets en 16 valeurs f64 normalisées 0.0–1.0.
 ///
-/// Chaque bande est un `i16` little-endian. La valeur absolue est normalisée
-/// par `i16::MAX as f64` (32767.0).
+/// # Interprétation des octets — MESURE PASSE 42 (2026-11-14)
+///
+/// cava 0.10.2 écrit en binaire 16bit des hauteurs NON SIGNÉES u16 LE
+/// 0..65535 (`output/raw.c:8-19` : borne à 2^16-1 puis écrit 2 octets ;
+/// mesuré sur signal connu : sinus pleine échelle → 42942, bruit saturé →
+/// 65535, 10,5 % des valeurs d'une capture ≥ 32768). Ce décodage lit `i16`
+/// puis replie par `unsigned_abs` et normalise par 32767 — FAUX pour ce
+/// format (repli au-delà de 32767, échelle ×2 partout). Comportement épinglé
+/// volontairement par `trame_reelle_mesuree_distingue_i16_de_u16`, qui
+/// affirme les DEUX interprétations sur une trame réelle. Le module n'est
+/// PAS vivant (aucun binaire n'appelle [`start_bridge`] — le pont de
+/// production est `islansia-cava`, chemin ascii) : toute réintroduction
+/// devra décoder `u16::from_le_bytes([lo, hi]) as f64 / 65535.0`, imposer
+/// `channels = mono` (défaut stéréo = bandes en miroir, graves au centre)
+/// et tolérer l'échappement final « \x1b]0;cava\x07 ».
 fn decode_frame(frame: &[u8; FRAME_BYTES]) -> [f64; BAND_COUNT] {
     let mut bands = [0.0f64; BAND_COUNT];
     for (i, chunk) in frame.chunks_exact(2).enumerate() {
@@ -182,55 +228,24 @@ fn read_loop(child: &mut Child, buffer: &ColorBuffer, minimum_luminance: f64) ->
 ///   (par défaut [`DEFAULT_MINIMUM_LUMINANCE`]).
 ///
 /// # Retourne
-/// * [`ColorBuffer`] — tampon partagé initialisé avec 16 tokens de silence.
+/// * [`ColorBuffer`] — LE tampon partagé alimenté par le thread de lecture :
+///   le même `Arc` que celui cloné dans le thread, initialisé avec 16 tokens
+///   de silence (contrat épinglé par le test
+///   `contrat_start_bridge_le_handle_rendu_voit_le_buffer_du_thread`).
 /// * [`std::thread::JoinHandle`] — handle du thread de lecture (peut être
 ///   détaché si la surveillance de panique n'est pas nécessaire).
 ///
 /// # Erreurs
-/// Retourne `Err` si cava est introuvable, si la config ne peut pas être
-/// écrite, ou si le lancement échoue.
+/// Retourne `Err` si la config temporaire ne peut pas être écrite ou si le
+/// thread ne peut pas être créé. L'échec de lancement de cava lui-même est
+/// ASYNCHRONE et silencieux par conception (pont best-effort) : le thread se
+/// termine sans toucher au buffer, qui reste au silence.
 pub fn start_bridge(minimum_luminance: f64) -> Result<(ColorBuffer, std::thread::JoinHandle<()>)> {
-    let config_path = write_temp_config()?;
-
-    // Le thread est spawné en mode "explicite" : il emprunte config_path
-    // et cava avant de boucler. On utilise Builder pour nommer le thread.
-    let handle = std::thread::Builder::new()
-        .name("islansia-cava-bridge".to_owned())
-        .spawn(move || {
-            let mut child = match spawn_cava(&config_path) {
-                Ok(c) => c,
-                Err(_) => return,
-            };
-
-            // Buffer vide par défaut : 16 tokens de silence.
-            let buffer: ColorBuffer = Arc::new(Mutex::new(vec![
-                super::color::token_from_energy(
-                    0.0,
-                    minimum_luminance
-                );
-                BAND_COUNT
-            ]));
-
-            // TODO: l'appelant voudra récupérer CE buffer, mais la closure
-            // ci-dessus peut difficilement le retourner. Voir start_bridge_with_buffer
-            // pour le vrai point d'entrée.
-            let _ = buffer;
-
-            if let Err(e) = read_loop(&mut child, &buffer, minimum_luminance) {
-                // Journalisation silencieuse : le pont audio est best-effort.
-                // On ne panic pas pour éviter de tuer l'application hôte.
-                eprintln!("[cava-bridge] erreur de lecture: {e}");
-            }
-            kill_cava(&mut child);
-
-            // Nettoyage best-effort du fichier de config temporaire.
-            let _ = std::fs::remove_file(&config_path);
-        })
-        .map_err(|e| {
-            IslansiaError::InvalidState(format!("impossible de créer le thread cava: {e}"))
-        })?;
-
-    // Initialise le buffer avec 16 tokens de silence.
+    // Le buffer partagé est créé AVANT le spawn : l'Arc cloné dans le thread
+    // est le MÊME que celui rendu à l'appelant — le contrat « le handle voit
+    // ce que le thread écrit » est tenu par construction. (Avant la passe 35,
+    // la closure construisait un buffer privé et la fonction en rendait un
+    // second, jamais écrit : l'appelant lisait du silence pour toujours.)
     let buffer: ColorBuffer = Arc::new(Mutex::new(vec![
         super::color::token_from_energy(
             0.0,
@@ -238,14 +253,16 @@ pub fn start_bridge(minimum_luminance: f64) -> Result<(ColorBuffer, std::thread:
         );
         BAND_COUNT
     ]));
-
+    let handle = start_bridge_with_buffer(Arc::clone(&buffer), minimum_luminance)?;
     Ok((buffer, handle))
 }
 
 /// Démarre le pont en fournissant un buffer externe.
 ///
-/// Variante de [`start_bridge`] qui accepte un [`ColorBuffer`] déjà construit,
-/// utile pour les tests ou lorsque l'appelant veut pré-remplir le buffer.
+/// Cœur du spawn partagé : [`start_bridge`] construit le buffer partagé puis
+/// lui délègue le lancement du thread. Accepte un [`ColorBuffer`] déjà
+/// construit — utile aux tests ou lorsque l'appelant veut pré-remplir le
+/// buffer — et alimente EXACTEMENT ce buffer depuis le thread de lecture.
 pub fn start_bridge_with_buffer(
     buffer: ColorBuffer,
     minimum_luminance: f64,
@@ -366,6 +383,66 @@ mod tests {
                 "1242 normalisé != 1242/32767, got {b}"
             );
         }
+    }
+
+    #[test]
+    fn trame_reelle_mesuree_distingue_i16_de_u16() {
+        // Mesure passe 42 (2026-11-14) — cava 0.10.2-7.fc44, entrée fifo
+        // isolée (aucun contact PipeWire ni état de session), sortie
+        // `method = raw` + `bit_format = 16bit` (le format que CAVA_CONFIG
+        // demande), sinus pleine échelle 440+4400 Hz : trame réelle capturée
+        // verbatim, contenant 0xA7BE = 42942 > i16::MAX. Source v0.10.2
+        // (output/raw.c:8-19 : borne à 2^16-1 puis 2 octets) + doc embarquée
+        // (« '16bit' (0-65530) ») : hauteurs NON SIGNÉES u16 LE. Ce test
+        // affirme les DEUX interprétations et distingue celle du format
+        // mesuré (u16) du comportement actuel du décodage (i16 replié) —
+        // le module étant NON VIVANT, aucun changement fonctionnel sans
+        // re-mesure et sans câblage réel.
+        let trame_reelle: [u16; BAND_COUNT] = [
+            6, 29879, 4, 76, 42942, 18, 2848, 1332, 1332, 2848, 18, 42942, 76, 4, 29879, 6,
+        ];
+        let mut octets = [0u8; FRAME_BYTES];
+        for (chunk, &v) in octets.chunks_exact_mut(2).zip(trame_reelle.iter()) {
+            chunk[0] = (v & 0xFF) as u8;
+            chunk[1] = (v >> 8) as u8;
+        }
+
+        // (1) Interprétation u16 — celle du format MESURÉ (cava écrit des
+        // hauteurs non signées) : bande 4 = 42942/65535 = 0.6553…
+        let u16_bande4 = 42942.0f64 / 65535.0;
+
+        // (2) Comportement ACTUEL épinglé : repli i16 — 42942 (0xA7BE) se
+        // replie en 65536-42942 = 22594, normalisé par 32767 = 0.6895…
+        let repli_bande4 = 22594.0f64 / 32767.0;
+        let decode_actuel = decode_frame(&octets);
+        for (i, &v) in trame_reelle.iter().enumerate() {
+            let attendu = if v > i16::MAX as u16 {
+                (65536.0 - v as f64) / 32767.0
+            } else {
+                v as f64 / 32767.0
+            };
+            assert!(
+                (decode_actuel[i] - attendu).abs() < 1e-9,
+                "repli i16 inattendu bande {i} : {} ≠ {attendu}",
+                decode_actuel[i]
+            );
+        }
+
+        // (3) Les DEUX interprétations sont DISTINCTES sur cette trame
+        // réelle : quiconque change le décodage sans re-mesure casse (2),
+        // quiconque prétend que i16 ≡ u16 casse (3).
+        assert!(
+            (u16_bande4 - repli_bande4).abs() > 1e-2,
+            "les deux interprétations doivent être distinguables"
+        );
+        // Et l'ÉCHELLE diffère dès les faibles hauteurs (le « facteur 2 » du
+        // conseil, PROJECT_CONTEXT.md:1347) : 6 est publié 6/32767 au lieu
+        // de 6/65535 — un rapport 65535/32767 ≈ 2.00003, deux fois trop fort.
+        let rapport = decode_actuel[0] / (6.0f64 / 65535.0);
+        assert!(
+            (rapport - 2.0).abs() < 1e-3,
+            "échelle attendue ×2, got {rapport}"
+        );
     }
 
     // --- tokens_from_bands via données mockées -------------------------------
@@ -557,5 +634,84 @@ mod tests {
         for t in &tokens {
             assert!(t.relative_luminance >= DEFAULT_MINIMUM_LUMINANCE - f64::EPSILON);
         }
+    }
+
+    // --- Contrat start_bridge (Phase 2 P2-3) ---------------------------------
+
+    /// Fabrique le « cava factice » du test de contrat : un processus qui
+    /// écrit UNE trame sonore (16 bandes à i16::MAX, 32 octets raw LE) sur
+    /// stdout puis termine — le EOF fait sortir read_loop normalement.
+    fn fabrique_cava_factice() -> Result<Child> {
+        // 0xFF 0x7F = i16::MAX en little-endian ; printf interprète
+        // \377\177 comme des échappements octaux (shell POSIX).
+        let trame = "\\377\\177".repeat(BAND_COUNT);
+        Command::new("sh")
+            .arg("-c")
+            .arg(format!("printf '{trame}'"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| {
+                IslansiaError::Io(std::io::Error::new(
+                    e.kind(),
+                    format!("échec du lancement du cava factice: {e}"),
+                ))
+            })
+    }
+
+    /// Garde RAII de la surcharge : le lanceur factice ne fuit jamais dans
+    /// les autres tests (tous exécutés en parallèle dans le même binaire).
+    struct GardeSurchargeSpawn;
+
+    impl GardeSurchargeSpawn {
+        fn poser(fabrique: FabriqueCava) -> Self {
+            *SURCHARGE_SPAWN.lock().unwrap() = Some(fabrique);
+            GardeSurchargeSpawn
+        }
+    }
+
+    impl Drop for GardeSurchargeSpawn {
+        fn drop(&mut self) {
+            *SURCHARGE_SPAWN.lock().unwrap() = None;
+        }
+    }
+
+    #[test]
+    fn contrat_start_bridge_le_handle_rendu_voit_le_buffer_du_thread() {
+        // Contrat de start_bridge (P2-3) : le ColorBuffer rendu est LE buffer
+        // alimenté par le thread du pont. Preuve : un cava factice (surcharge
+        // du lanceur — aucune dépendance au binaire cava réel) écrit une
+        // trame SONORE via le chemin interne réel (read_loop) depuis LE
+        // thread spawné par start_bridge ; le handle rendu doit la voir.
+        // Avant correctif, la closure du thread construisait un buffer privé
+        // (TODO l'admettait) et le handle rendu restait au silence pour
+        // toujours — ce test échouait.
+        let _garde = GardeSurchargeSpawn::poser(fabrique_cava_factice);
+
+        let (buffer, handle) =
+            start_bridge(DEFAULT_MINIMUM_LUMINANCE).expect("démarrage du pont : config + thread");
+
+        // Le silence initial vaut 0.08 (plancher de luminance) ; la trame
+        // sonore (énergie 1.0) produit des luminances bien au-delà de 0.5.
+        let mut trame_vue = false;
+        let echeance = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < echeance {
+            let tokens = read_buffer(&buffer);
+            if tokens.len() == BAND_COUNT && tokens.iter().all(|t| t.relative_luminance > 0.5) {
+                trame_vue = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        assert!(
+            trame_vue,
+            "le ColorBuffer rendu par start_bridge n'a jamais vu la trame \
+             écrite par le thread : buffer non partagé"
+        );
+        handle
+            .join()
+            .expect("le thread du pont ne doit pas paniquer");
     }
 }

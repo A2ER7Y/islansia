@@ -8,7 +8,11 @@ use std::process::{Child, Command, Stdio};
 #[cfg(unix)]
 use std::time::{Duration, Instant};
 
-const CRASH_WINDOW_MS: u64 = 30_000;
+/// Fenêtre glissante de comptage des crashs ; c'est aussi la durée d'une
+/// période saine après laquelle la boucle de supervision remet l'historique à
+/// zéro (`mark_stable`). Autorité unique de la constante : le lanceur bash et
+/// les bancs ne la redéfinissent plus.
+pub const CRASH_WINDOW_MS: u64 = 30_000;
 const MAX_CRASHES: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +153,64 @@ pub fn start_pair<P: ProcessControl>(processes: &mut P) -> crate::Result<()> {
     Ok(())
 }
 
+/// Instant de démarrage d'un processus vivant (champ 22 de /proc/PID/stat) :
+/// il distingue un PID réutilisé, comme le fait le lanceur. Un zombie n'est
+/// plus vivant (état Z ou X).
+#[cfg(unix)]
+pub fn pid_start_time(pid: u32) -> Option<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = stat.split(") ").nth(1)?;
+    let fields = rest.split_whitespace().collect::<Vec<_>>();
+    let state = fields.first().copied().unwrap_or_default();
+    if state.starts_with('Z') || state.starts_with('X') {
+        return None;
+    }
+    let start = fields.get(19)?;
+    if !start.is_empty() && start.chars().all(|character| character.is_ascii_digit()) {
+        Some((*start).to_owned())
+    } else {
+        None
+    }
+}
+
+/// Termine un processus qui n'est pas notre enfant — typiquement le shell de
+/// reprise N1, détaché de la CLI — en revérifiant à chaque étape que le PID
+/// porte toujours l'instant de démarrage attendu : un PID réutilisé par un
+/// autre programme n'est jamais signalé. SIGTERM puis SIGKILL après la grâce.
+/// `Ok(true)` : le processus visé ne tourne plus (arrêté, ou déjà parti, ou
+/// PID réutilisé — rien à faire) ; `Ok(false)` : il a survécu à la grâce.
+#[cfg(unix)]
+pub fn terminate_external(pid: u32, start_time: &str, grace: Duration) -> crate::Result<bool> {
+    let toujours_le_meme = || pid_start_time(pid).as_deref() == Some(start_time);
+    if !toujours_le_meme() {
+        return Ok(true);
+    }
+    let brut = i32::try_from(pid)
+        .map_err(|_| IslansiaError::InvalidState("PID hors intervalle".to_owned()))?;
+    let Some(identifiant) = rustix::process::Pid::from_raw(brut) else {
+        return Err(IslansiaError::InvalidState("PID invalide".to_owned()));
+    };
+    let _ = rustix::process::kill_process(identifiant, rustix::process::Signal::Term);
+    let echeance = Instant::now() + grace;
+    while Instant::now() < echeance {
+        if !toujours_le_meme() {
+            return Ok(true);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if toujours_le_meme() {
+        let _ = rustix::process::kill_process(identifiant, rustix::process::Signal::Kill);
+    }
+    let echeance = Instant::now() + grace;
+    while Instant::now() < echeance {
+        if !toujours_le_meme() {
+            return Ok(true);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(false)
+}
+
 /// Programme et arguments d’un processus supervisé, exécutés sans shell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessCommand {
@@ -156,6 +218,11 @@ pub struct ProcessCommand {
     pub args: Vec<OsString>,
     pub current_dir: Option<PathBuf>,
     pub env: Vec<(OsString, OsString)>,
+    /// Sorties (stdout/stderr) déconnectées du parent : requis pour un processus
+    /// détaché qui survivrait à son lanceur — sinon il garde les tubes ouverts
+    /// et quiconque collecte la sortie du lanceur attend un EOF qui n'arrive
+    /// jamais.
+    pub detach_output: bool,
 }
 
 impl ProcessCommand {
@@ -170,6 +237,7 @@ impl ProcessCommand {
             args: args.into_iter().map(Into::into).collect(),
             current_dir: None,
             env: Vec::new(),
+            detach_output: false,
         }
     }
 
@@ -183,6 +251,11 @@ impl ProcessCommand {
         self
     }
 
+    pub fn detach_output(mut self) -> Self {
+        self.detach_output = true;
+        self
+    }
+
     #[cfg(unix)]
     fn command(&self) -> Command {
         let mut command = Command::new(&self.program);
@@ -190,6 +263,9 @@ impl ProcessCommand {
             .args(&self.args)
             .envs(self.env.iter().map(|(key, value)| (key, value)))
             .stdin(Stdio::null());
+        if self.detach_output {
+            command.stdout(Stdio::null()).stderr(Stdio::null());
+        }
         if let Some(directory) = &self.current_dir {
             command.current_dir(directory);
         }
@@ -482,6 +558,12 @@ impl<P: ProcessControl> Supervisor<P> {
 
     pub fn processes(&self) -> &P {
         &self.processes
+    }
+
+    /// Accès muable aux processus gérés : le superviseur de la CLI arrête
+    /// lui-même une instance jamais prête avant de la compter comme un crash.
+    pub fn processes_mut(&mut self) -> &mut P {
+        &mut self.processes
     }
 
     fn schedule(&mut self, action: SupervisorAction, now_ms: u64) -> TickOutcome {
@@ -929,6 +1011,46 @@ mod tests {
             let attendu = dossier.path().canonicalize().unwrap();
             assert_eq!(sortie, format!("{}\nvaleur", attendu.display()));
             assert!(enfants().is_empty(), "{:?}", enfants());
+        }
+
+        #[test]
+        fn processus_externe_termine_apres_sa_grace() {
+            let _serie = serie();
+            let mut externe = Command::new("sleep").arg("30").spawn().unwrap();
+            let pid = externe.id();
+            let start = pid_start_time(pid).unwrap();
+            assert!(terminate_external(pid, &start, Duration::from_millis(200)).unwrap());
+            let _ = externe.wait();
+            assert!(!existe(pid));
+            assert!(enfants().is_empty(), "{:?}", enfants());
+        }
+
+        #[test]
+        fn processus_externe_epargne_si_l_instant_de_demarrage_ne_correspond_pas() {
+            let _serie = serie();
+            let mut externe = Command::new("sleep").arg("30").spawn().unwrap();
+            let pid = externe.id();
+            assert!(terminate_external(pid, "123456789", Duration::from_millis(50)).unwrap());
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(
+                existe(pid),
+                "le PID réutilisé présumé n'aurait pas dû être signalé"
+            );
+            let _ = externe.kill();
+            let _ = externe.wait();
+            assert!(enfants().is_empty(), "{:?}", enfants());
+        }
+
+        #[test]
+        fn instant_de_demarrage_du_processus_courant_est_stable() {
+            let _serie = serie();
+            let premier = pid_start_time(std::process::id()).unwrap();
+            assert!(
+                !premier.is_empty() && premier.chars().all(|c| c.is_ascii_digit()),
+                "{premier}"
+            );
+            assert_eq!(pid_start_time(std::process::id()), Some(premier));
+            assert_eq!(pid_start_time(u32::MAX), None);
         }
     }
 }

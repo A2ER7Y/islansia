@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -18,6 +19,18 @@ EVIDENCE_STATUSES = {
     "partiellement_testee_en_session_jetable",
 }
 NATIVE_VALIDATIONS = {"not_run", "partial_nested_session"}
+# Porte de release (passe 25, action 8) : niveaux qui ne prétendent AUCUNE
+# validation native — ils restent au plafond « implémenté mais non validé » et
+# n'exigent pas de preuve exécutable. Toute AUTRE valeur (niveau montant ou
+# inconnue) est fail-closed : elle exige une preuve exécutable datée.
+NIVEAUX_SANS_PREUVE_NATIVE = {
+    "implemented_unvalidated",
+    "experimental_unvalidated",
+    "external_systemsettings_link_only",
+    "not_implemented",
+    "unknown",
+    "unavailable_at_pinned_commit",
+}
 
 
 def test_defined(source: str, relative: str, name: str) -> bool:
@@ -28,6 +41,75 @@ def test_defined(source: str, relative: str, name: str) -> bool:
 
 def load_json(relative: str):
     return json.loads((ROOT / relative).read_text(encoding="utf-8"))
+
+
+def verifie_preuve_release(root: Path, ligne: dict) -> None:
+    """Preuve exécutable d'une ligne prétendant un niveau au-dessus du plafond.
+
+    Refuse une preuve absente, incomplète, indatable ou citant un test absent
+    de la source (même mécanisme que les risques : `chemin::nom_de_test`).
+    """
+    cle = (ligne.get("feature"), ligne.get("compositor"))
+    preuve = ligne.get("release_evidence")
+    assert isinstance(preuve, dict), (cle, "release_evidence absente")
+    for champ in ("test", "command", "date", "result"):
+        assert str(preuve.get(champ, "")).strip(), (cle, f"release_evidence.{champ} vide")
+    reference = str(preuve["test"])
+    relative, _, name = reference.partition("::")
+    assert name, (cle, f"référence de test mal formée : {reference}")
+    source = (root / relative).read_text(encoding="utf-8")
+    assert test_defined(source, relative, name), (
+        cle, f"test cité absent de la source : {reference}"
+    )
+    date = str(preuve["date"])
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", date), (cle, f"date non ISO : {date}")
+    datetime.date.fromisoformat(date)  # lève si la date est impossible (13e mois, 32e jour…)
+
+
+def verifie_ligne_matrice(ligne: dict, root: Path) -> None:
+    """Porte de release par ligne : niveau ≤ implemented_unvalidated sans preuve,
+    sinon preuve exécutable datée obligatoire ; release_claim jamais sur du non validé."""
+    cle = (ligne["feature"], ligne["compositor"])
+    assert ligne["native_validation"] in NATIVE_VALIDATIONS, ligne
+    if ligne["native_validation"] == "not_run":
+        assert "native_evidence" not in ligne, ligne
+    else:
+        preuve = ligne["native_evidence"]
+        for champ in ("date", "compositor_version", "engine_version", "mode", "command", "limits"):
+            assert str(preuve.get(champ, "")).strip(), (cle, champ)
+        assert preuve["scenarios"], cle
+        harness = (root / preuve["command"].split()[0]).read_text(encoding="utf-8")
+        for scenario in preuve["scenarios"]:
+            assert re.search(rf"\b(verifier|consigner) {re.escape(scenario)} ", harness), scenario
+    au_dessus_du_plafond = ligne["support"] not in NIVEAUX_SANS_PREUVE_NATIVE
+    if au_dessus_du_plafond:
+        verifie_preuve_release(root, ligne)
+    if ligne.get("release_claim"):
+        assert au_dessus_du_plafond, (
+            cle, "release_claim refusée : le niveau revendiqué n'a pas de preuve native exigée"
+        )
+
+
+def porte_matrice_support(matrix: list, root: Path) -> dict:
+    """Porte de release de la matrice de support : refuse toute montée de niveau
+    sans preuve exécutable datée, et toute déclaration de release non prouvée."""
+    assert len(matrix) == 16
+    cles = {(ligne["feature"], ligne["compositor"]) for ligne in matrix}
+    assert len(cles) == 16
+    for ligne in matrix:
+        verifie_ligne_matrice(ligne, root)
+    return {
+        "support_matrix_rows": len(matrix),
+        "support_matrix_partial_nested_session": sum(
+            1 for ligne in matrix
+            if ligne["native_validation"] == "partial_nested_session"
+        ),
+        "native_release_claims": sum(1 for ligne in matrix if ligne.get("release_claim")),
+        "support_matrix_proof_gated": sum(
+            1 for ligne in matrix
+            if ligne["support"] not in NIVEAUX_SANS_PREUVE_NATIVE
+        ),
+    }
 
 
 def main() -> None:
@@ -101,24 +183,7 @@ def main() -> None:
         linked_evidence += 1
 
     matrix = load_json("docs/support-matrix.json")["entries"]
-    assert len(matrix) == 16
-    keys = {(entry["feature"], entry["compositor"]) for entry in matrix}
-    assert len(keys) == 16
-    assert not any(entry["release_claim"] for entry in matrix)
-    nested_rows = 0
-    for entry in matrix:
-        assert entry["native_validation"] in NATIVE_VALIDATIONS, entry
-        if entry["native_validation"] == "not_run":
-            assert "native_evidence" not in entry, entry
-            continue
-        proof = entry["native_evidence"]
-        for field in ("date", "compositor_version", "engine_version", "mode", "command", "limits"):
-            assert str(proof.get(field, "")).strip(), (entry["feature"], entry["compositor"], field)
-        assert proof["scenarios"], (entry["feature"], entry["compositor"])
-        harness = (ROOT / proof["command"].split()[0]).read_text(encoding="utf-8")
-        for scenario in proof["scenarios"]:
-            assert re.search(rf"\b(verifier|consigner) {re.escape(scenario)} ", harness), scenario
-        nested_rows += 1
+    stats_matrice = porte_matrice_support(matrix, ROOT)
 
     capabilities = load_json("capabilities.json")
     assert capabilities["capabilities"]["complete"] is False
@@ -162,9 +227,7 @@ def main() -> None:
         "output_policies": 4,
         "risk_ids": len(entries),
         "risk_evidence_linked": linked_evidence,
-        "support_matrix_rows": len(matrix),
-        "support_matrix_partial_nested_session": nested_rows,
-        "native_release_claims": 0,
+        **stats_matrice,
         "cargo_lock_direct_pins": "present",
         "cargo_lock_graph": "closed",
     }, ensure_ascii=False, sort_keys=True))

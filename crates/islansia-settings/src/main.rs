@@ -17,6 +17,7 @@ use islansia_core::geometry::{
     compute_placement, Alignment as IslandAlignment, AttachMode, Edge, OutputInfo, OutputPolicy,
     SafeArea,
 };
+use islansia_core::projection;
 use std::ffi::OsString;
 use std::future;
 use std::path::PathBuf;
@@ -186,6 +187,9 @@ enum Message {
     HighContrast(bool),
     MinimumLuminanceChanged(String),
     MinimumContrastChanged(String),
+    // Panneau notifications (lot 3)
+    PanelVariantSelected(String),
+    PanelLensPathChanged(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,6 +263,16 @@ fn output_options() -> Vec<Labeled<OutputPolicyChoice>> {
     vec![
         Labeled::new(OutputPolicyChoice::Primary, "Principale"),
         Labeled::new(OutputPolicyChoice::All, "Toutes"),
+    ]
+}
+
+/// Les DEUX variantes du matériau du panneau notifications (lot 3) — une
+/// liste fermée alignée sur `PANEL_VARIANTS` (config.rs) : le pick_list ne
+/// peut pas produire une valeur que `validate()` refuserait.
+fn panel_variant_options() -> Vec<Labeled<String>> {
+    vec![
+        Labeled::new("a".to_owned(), "Variante A — verre sobre"),
+        Labeled::new("b".to_owned(), "Variante B — lentille"),
     ]
 }
 
@@ -365,7 +379,21 @@ impl Application for SettingsApp {
                     self.status = format!("Configuration invalide : {error}");
                 } else {
                     match self.config.save_atomic(&self.config_path) {
-                        Ok(()) => self.status = "Configuration enregistrée.".to_owned(),
+                        Ok(()) => {
+                            // Projection vers le dossier files de l'île (passe 21) :
+                            // le service `files` de pleamar est confiné au dossier de
+                            // la scène, la scène ne peut donc pas lire ce config.json.
+                            // Sans projection (échec d'accès disque), l'île garde ses
+                            // défauts déclarés — l'enregistrement lui-même reste bon.
+                            self.status =
+                                match projection::write_island_projection(&self.config) {
+                                    Ok(_) => "Configuration enregistrée, île mise à jour à chaud."
+                                        .to_owned(),
+                                    Err(error) => format!(
+                                        "Configuration enregistrée, projection vers l'île échouée : {error}"
+                                    ),
+                                };
+                        }
                         Err(error) => self.status = format!("Échec d’enregistrement : {error}"),
                     }
                 }
@@ -484,6 +512,9 @@ impl Application for SettingsApp {
             Message::MinimumContrastChanged(value) => {
                 parse_into(&value, &mut self.config.theme.minimum_contrast)
             }
+            // Panneau notifications (lot 3)
+            Message::PanelVariantSelected(value) => self.config.panel_variant = value,
+            Message::PanelLensPathChanged(value) => self.config.panel_lens_path = value,
         }
         Command::none()
     }
@@ -795,6 +826,28 @@ impl SettingsApp {
                 self.config.theme.minimum_contrast,
                 Message::MinimumContrastChanged
             ),
+            horizontal_rule(1),
+            text("Panneau notifications").size(20),
+            text("Matériau du panneau : la variante B plie le verre avec une image de lentille."),
+            row![
+                text("Matériau"),
+                pick_list(
+                    panel_variant_options(),
+                    find_labeled(&panel_variant_options(), &self.config.panel_variant),
+                    |choice| Message::PanelVariantSelected(choice.value),
+                )
+            ]
+            .spacing(12),
+            row![
+                text("Chemin de lentille"),
+                text_input(
+                    "chemin d'image (vide = pas de lentille)",
+                    &self.config.panel_lens_path,
+                    Message::PanelLensPathChanged
+                )
+                .width(Length::Fill),
+            ]
+            .spacing(12),
         ]
         .spacing(12)
     }

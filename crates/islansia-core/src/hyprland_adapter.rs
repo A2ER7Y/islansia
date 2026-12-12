@@ -34,8 +34,10 @@ impl HyprlandAdapter {
     /// Crée un adaptateur à partir des sockets résolus. Ne tente aucune connexion
     /// ici : la sonde se fait dans [`Self::probe`].
     pub fn new(sockets: HyprlandSockets) -> Self {
-        let mut capabilities =
-            CapabilitySet::unknown(CompositorKind::Hyprland, SupportLevel::Specified);
+        let mut capabilities = CapabilitySet::unknown(
+            CompositorKind::Hyprland,
+            SupportLevel::ImplementedUnvalidated,
+        );
         // Suspension native non standardisée dans ce socle : explicitement indisponible.
         capabilities.set(
             Capability::ConfigSuspendRestore,

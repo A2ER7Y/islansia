@@ -1,12 +1,12 @@
 {
   "format": 1,
-  "warning": "Spécifié ou expérimental ne signifie pas validé. Aucune cible native n’est certifiée par cette matrice.",
+  "warning": "Plafond actuel de toute la matrice : implemented_unvalidated (passe 25, action 8). Toute ligne prétendant un niveau au-dessus exige une preuve exécutable datée (release_evidence : test présent dans la source, commande exacte, date ISO, résultat obtenu) vérifiée par scripts/validate_artifacts.py. Aucune cible native n’a passé la validation complète à ce jour.",
   "entries": [
     {
       "feature": "compositor_adapter_contract",
       "compositor": "hyprland",
       "engine": "rust",
-      "support": "specified_mocked",
+      "support": "implemented_unvalidated",
       "native_validation": "not_run",
       "automated_evidence": "mock_contract_and_factory_tests",
       "release_claim": false
@@ -15,7 +15,7 @@
       "feature": "compositor_adapter_contract",
       "compositor": "kde_plasma",
       "engine": "rust",
-      "support": "specified_mocked",
+      "support": "implemented_unvalidated",
       "native_validation": "not_run",
       "automated_evidence": "mock_contract_and_factory_tests",
       "release_claim": false
@@ -24,7 +24,7 @@
       "feature": "compositor_adapter_contract",
       "compositor": "denial",
       "engine": "rust",
-      "support": "specified_mocked",
+      "support": "implemented_unvalidated",
       "native_validation": "not_run",
       "automated_evidence": "mock_contract_and_factory_tests",
       "release_claim": false
@@ -33,7 +33,7 @@
       "feature": "compositor_adapter_contract",
       "compositor": "pleamar_wm",
       "engine": "rust",
-      "support": "specified_mocked",
+      "support": "implemented_unvalidated",
       "native_validation": "not_run",
       "automated_evidence": "mock_contract_and_factory_tests",
       "release_claim": false
@@ -42,7 +42,7 @@
       "feature": "layer_shell",
       "compositor": "hyprland",
       "engine": "pleamar",
-      "support": "specified_unvalidated",
+      "support": "implemented_unvalidated",
       "native_validation": "not_run",
       "automated_evidence": "none",
       "release_claim": false
@@ -51,7 +51,7 @@
       "feature": "layer_shell",
       "compositor": "kde_plasma",
       "engine": "pleamar",
-      "support": "specified_unvalidated",
+      "support": "implemented_unvalidated",
       "native_validation": "partial_nested_session",
       "automated_evidence": "nested_session_harness",
       "release_claim": false,
@@ -67,7 +67,7 @@
           "S1",
           "S1c"
         ],
-        "limits": "Session DRM réelle, échelles fractionnaires, hotplug, plein écran, zone exclusive, panneaux Plasma et rendu visuel non testés ; aucune capture."
+        "limits": "Session DRM réelle, échelles fractionnaires, hotplug, plein écran, zone exclusive, panneaux Plasma et rendu visuel non testés ; aucune capture. Validation partielle : ne suffit pas à quitter implemented_unvalidated."
       }
     },
     {
@@ -83,7 +83,7 @@
       "feature": "layer_shell",
       "compositor": "pleamar_wm",
       "engine": "pleamar",
-      "support": "experimental_unvalidated",
+      "support": "implemented_unvalidated",
       "native_validation": "not_run",
       "automated_evidence": "none",
       "release_claim": false
@@ -92,7 +92,7 @@
       "feature": "session_lock",
       "compositor": "hyprland",
       "engine": "pleamar",
-      "support": "specified_unvalidated",
+      "support": "implemented_unvalidated",
       "native_validation": "not_run",
       "automated_evidence": "none",
       "release_claim": false
@@ -101,7 +101,7 @@
       "feature": "session_lock",
       "compositor": "kde_plasma",
       "engine": "pleamar",
-      "support": "specified_unvalidated",
+      "support": "implemented_unvalidated",
       "native_validation": "not_run",
       "automated_evidence": "none",
       "release_claim": false
@@ -119,7 +119,7 @@
       "feature": "session_lock",
       "compositor": "pleamar_wm",
       "engine": "pleamar",
-      "support": "experimental_unvalidated",
+      "support": "implemented_unvalidated",
       "native_validation": "not_run",
       "automated_evidence": "none",
       "release_claim": false
