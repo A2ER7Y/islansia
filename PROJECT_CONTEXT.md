@@ -289,6 +289,30 @@ brut RGBA8888 premultiplied, sans consentement, ~ms par région) — déjà épr
   stream moniteur) branché sur `capture::Live` côté fenêtres ; DMA-BUF/zkde = upgrade v2.
 - Outil créé : `tools/zkde-spike/` (list/grab/grab-output ; garde les XML des 2 protocoles
   KDE dans protocols/ — réutilisable quand zkde revivra).
+- **Retest session fraîche (13/12) : zkde TOUJOURS muet** (stream_window + stream_output,
+  Spectacle pareil) → panne KWin machine, pas session périmée. **Finding cause racine
+  probable** : `kwin_wayland[…]: Failed to allocate a graphics buffer for a swapchain`
+  en boucle (journal du boot) — KWin ne peut pas allouer le buffer GBM du stream → frames
+  jamais produites, alors que ScreenShot2 (readback différent) passe. Famille NVIDIA/GBM ;
+  driver **620.73.04**, KWin 6.8.3. Hors périmètre projet : retest après maj Plasma/driver ;
+  si réparé, zkde + DMA-BUF redeviennent candidats derrière la même abstraction.
+- **Backend KDE de `services.window` : LIVRÉ dans pleamar** (`platform/plasma_proto.rs`
+  généré depuis protocols/plasma-window-management.xml, bindé v17 dans `compositor.rs`
+  quand le global est là — remplace le wlr-foreign-toplevel absent). Le service `window`
+  rapporte les mêmes records + champ **`uuid`** par fenêtre (pont natif identité ↔
+  CaptureWindow, pas de script KWin). Verbes `window.activate/minimize/restore/close`
+  routés vers `set_state`/`close` plasma. Vérifié par exécution : probe_windows
+  wins.count=6, titre/classe actifs (Orca), **uuid_len=38** (chaîne `{…}` complète dans
+  les records). uuid→CaptureWindow déjà prouvé (Dolphin, frame identifiée visuellement).
+- **Géométrie : ABSENTE de plasma-window-management** (aucun événement geometry dans
+  l'XML v21 — seul set_minimized_geometry, requête taskbar). → v1 couche 2 = overview/
+  grille à positions auto (acté) ; réplique exacte du bureau = source à trouver (finding).
+- **Coût CaptureWindow par fenêtre (screen-pixel --window-fps, 30 captures en chaîne,
+  process unique)** : Orca 980×1100 → **3,5 ms/capture (plafond ~282 fps)** ;
+  Dolphin maximisé 2560×1366 → **9,8 ms/capture (plafond ~102 fps)**. Largement au-dessus
+  de la cible 25-30 fps → mosaïque live confortable ; avec le hash de changement, les
+  fenêtres statiques coûtent ~0 (mesures brutes, sans hash).
+- État : backend dans le jalon pleamar local (pas de push amont — remote chez k4ditano).
 
 ## skwd-wall installé + couche 1 VIDÉO vérifiée (2026-12-13)
 - **skwd-wall installé par l'utilisateur** (COPR : skwd-wall-v2, skwd-lens, skwd-paper-plasma) ;

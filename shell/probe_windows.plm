@@ -2,8 +2,10 @@
 // Usage : pleamar --scene probe_windows.plm --no-hud --seconds 6 --record wins.count,w.title,w.class
 scene ProbeWindows {
     surface { size: 300, 100; anchor: top; level: top; screens: "DP-2" }
-    permissions { services: "window" }
-    model wins max 8 { id: number; title: text; class: text; monitor: text; active: bool; minimized: bool; fullscreen: bool; maximized: bool }
+    permissions { services: "window", "files", "files.*" }
+    model wins max 8 { id: number; title: text; class: text; monitor: text; active: bool; minimized: bool; fullscreen: bool; maximized: bool; uuid: text }
+    fact win_n: number = 0
+    fact uuid_len: number = 0
     service window as w { title: text; class: text; monitor: text; list: wins }
     text "wins: {wins.count} / active: {w.title} / {w.class}" { at: 10, 50; size: 10; color: #ffffff }
 }

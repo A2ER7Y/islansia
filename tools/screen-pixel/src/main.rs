@@ -17,6 +17,7 @@ use zvariant::{Fd, Value};
 struct Args {
     screen: String,
     window: Option<String>,   // uuid de fenêtre → CaptureWindow au lieu de CaptureScreen
+    fps: bool,                // --window-fps : 30 captures chronométrées (plafond polling)
     rect: Option<(u32, u32, u32, u32)>,
     grid: Option<(i32, i32, i32, i32)>,
     save: Option<String>,
@@ -26,6 +27,7 @@ fn parse_args() -> Result<Args, String> {
     let mut args = Args {
         screen: "DP-2".to_string(),
         window: None,
+        fps: false,
         rect: None,
         grid: None,
         save: None,
@@ -33,7 +35,7 @@ fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let vals: Vec<String> = match a.as_str() {
-            "--screen" | "--window" => vec![it.next().ok_or("argument sans valeur")?],
+            "--screen" | "--window" | "--window-fps" => vec![it.next().ok_or("argument sans valeur")?],
             "--rect" | "--grid" | "--save" => vec![it.next().ok_or("argument sans valeur")?],
             other => return Err(format!("argument inconnu : {other}")),
         };
@@ -41,6 +43,7 @@ fn parse_args() -> Result<Args, String> {
         match a.as_str() {
             "--screen" => args.screen = v,
             "--window" => args.window = Some(v),
+            "--window-fps" => { args.window = Some(v); args.fps = true; }
             "--rect" => {
                 let p: Vec<u32> = v
                     .split(',')
@@ -109,6 +112,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err(format!("CaptureScreen a échoué : {e}").into());
         }
     };
+
+    // --window-fps <uuid> : 30 captures en chaîne, chronométrées → plafond fps du polling
+    // CaptureWindow (le chemin couche 2 v1). Sortie : `n\tw×h\tms/capture\tfps`.
+    if args.fps {
+        let uuid = args.window.clone().unwrap_or_default();
+        let t0 = std::time::Instant::now();
+        let n = 30u32;
+        let (mut cw, mut ch) = (0u32, 0u32);
+        for _ in 0..n {
+            let mut fds = [0i32; 2];
+            if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 { return Err("pipe".into()); }
+            let (r, wfd) = (fds[0], fds[1]);
+            let owned = unsafe { std::os::fd::OwnedFd::from_raw_fd(wfd) };
+            let call: Result<HashMap<String, zvariant::OwnedValue>, zbus::Error> =
+                proxy.call("CaptureWindow", &(uuid.as_str(), &options, Fd::from(owned)));
+            let m = match call { Ok(m) => m, Err(_) => { unsafe { libc::close(r) }; return Err("CaptureWindow a échoué".into()); } };
+            cw = m.get("width").and_then(|v| u32::try_from(v.clone()).ok()).unwrap_or(0);
+            ch = m.get("height").and_then(|v| u32::try_from(v.clone()).ok()).unwrap_or(0);
+            let mut sink = Vec::new();
+            unsafe { std::fs::File::from_raw_fd(r) }.read_to_end(&mut sink)?;
+        }
+        let dt = t0.elapsed().as_secs_f64();
+        let ms = dt * 1000.0 / n as f64;
+        println!("{n}\t{cw}×{ch}\t{ms:.1}\t{:.1}", 1000.0 / ms);
+        return Ok(());
+    }
 
     let mut bytes = Vec::new();
     {
