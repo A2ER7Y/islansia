@@ -370,6 +370,25 @@ brut RGBA8888 premultiplied, sans consentement, ~ms par région) — déjà épr
   c10 timing, c13 priorité. Lot 3 (a5 atomiques→eventfd, a6 policy pipe, a7 text.rs
   sans Mutex) remis à une session mesurée dédiée (touche l'ordonnancement du shell).
 
+## Review — réponses propriétaire appliquées (13/12 soir, pleamar 834ee2f, Islansia)
+- **c1 (sans banc, risque ghost/strobe accepté)** : la boucle watch wayland.rs saute
+  l'ENVOI des frames identiques (samples64 exact, jamais pendant warm-up 3 captures ET
+  1500 ms, les 2 premiers doublons passent — #113 ; cadence 60 fps inchangée). Effet non
+  mesurable tant que le wallpaper est une vidéo 60 fps (tout bouge) ; scène statique →
+  skip actif. samples64 déplacé dans kwin_screenshot (mutualisé thumbnails+watch).
+- **c3** : thumbnails quiescents — wait() infini sur Plasma, wake() après chaque push
+  KWIN_RESULTS + dans command(), superviseur sur compteur de génération + condvar
+  (timeout 2 s = filet, clone au lieu de drain). Mesuré : régime statique = **~1 % de
+  cœur total** (3 threads seulement bougent sur 5 s) vs ~35 % avant.
+- **c4 (accord)** : island.plm `rate: 60, 5 while input.idle > 3` — `--check` OK ;
+  mesure : scène statique = 0 tick quelle que soit la rate (render damage-driven) →
+  l'effet ne se mesure que sur scène semi-animée ; avec la vidéo 60 fps tout bouge.
+- **b8** : les 14 sondes probe_* déplacées de shell/ vers `banc/` (git mv) ; `--check`
+  island.plm inchangé (58/126/17/24).
+- **Découverte** : l'île tournait sur le dossier `islansia V2` PÉRIMÉ (sans git, sans
+  la couche wallpaper) ; relancée depuis le repo git (canonique) — frames 16,5 ms,
+  vidéo wallpaper OK, 0 erreur.
+
 ## skwd-wall installé + couche 1 VIDÉO vérifiée (2026-12-13)
 - **skwd-wall installé par l'utilisateur** (COPR : skwd-wall-v2, skwd-lens, skwd-paper-plasma) ;
   `skwd-walld.service` = active + **enabled** (autostart login). « Bizarre » rapporté par

@@ -9,7 +9,7 @@ scene IslansiaIsland {
         size: full, full           // plein écran (100 %) — demande 12/12 ; l'input-region suit les zones, le clic traverse le vide
         anchor: top
         level: top                 // reserve non réglée = aucune zone exclusive (#137)
-        rate: 60
+        rate: 60, 5 while input.idle > 3   // c4 (review 13/12, accord utilisateur) : 5 fps au repos (>3 s sans input), 60 dès un contact ; l'horloge est poussée par le service clock, pas par rate
         screens: "DP-2"            // #55 : l'île choisit son écran explicitement par nom
     }
 
