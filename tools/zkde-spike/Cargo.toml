@@ -1,0 +1,16 @@
+[package]
+name = "zkde-spike"
+version = "0.1.0"
+edition = "2021"
+description = "Spike transport couche 2 : fenêtres KDE (plasma-window-management) + stream zkde_screencast → PipeWire → 1 frame PNG"
+
+[dependencies]
+wayland-client = "0.31"
+wayland-scanner = "0.31"
+wayland-backend = "0.3"
+wayland-protocols = { version = "0.31", features = ["client"] }
+pipewire = "0.10"
+libc = "0.2"
+
+[profile.release]
+debug = false

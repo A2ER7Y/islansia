@@ -16,6 +16,7 @@ use zvariant::{Fd, Value};
 
 struct Args {
     screen: String,
+    window: Option<String>,   // uuid de fenêtre → CaptureWindow au lieu de CaptureScreen
     rect: Option<(u32, u32, u32, u32)>,
     grid: Option<(i32, i32, i32, i32)>,
     save: Option<String>,
@@ -24,6 +25,7 @@ struct Args {
 fn parse_args() -> Result<Args, String> {
     let mut args = Args {
         screen: "DP-2".to_string(),
+        window: None,
         rect: None,
         grid: None,
         save: None,
@@ -31,13 +33,14 @@ fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let vals: Vec<String> = match a.as_str() {
-            "--screen" => vec![it.next().ok_or("--screen sans valeur")?],
+            "--screen" | "--window" => vec![it.next().ok_or("argument sans valeur")?],
             "--rect" | "--grid" | "--save" => vec![it.next().ok_or("argument sans valeur")?],
             other => return Err(format!("argument inconnu : {other}")),
         };
         let v = vals.into_iter().next().unwrap();
         match a.as_str() {
             "--screen" => args.screen = v,
+            "--window" => args.window = Some(v),
             "--rect" => {
                 let p: Vec<u32> = v
                     .split(',')
@@ -94,8 +97,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let owned_write = unsafe { std::os::fd::OwnedFd::from_raw_fd(write_fd) };
     let fd_arg = Fd::from(owned_write);
 
-    let call_result: Result<HashMap<String, zvariant::OwnedValue>, zbus::Error> =
-        proxy.call("CaptureScreen", &(&args.screen, &options, fd_arg));
+    let call_result: Result<HashMap<String, zvariant::OwnedValue>, zbus::Error> = match &args.window {
+        Some(uuid) => proxy.call("CaptureWindow", &(uuid.as_str(), &options, fd_arg)),
+        None => proxy.call("CaptureScreen", &(&args.screen, &options, fd_arg)),
+    };
 
     let meta = match call_result {
         Ok(m) => m,

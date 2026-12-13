@@ -264,6 +264,32 @@ brut RGBA8888 premultiplied, sans consentement, ~ms par région) — déjà épr
   en dessous, input-region gérée depuis les zones (clics traversent le vide — cf. §shadow).
   0 erreur, build propre.
 
+## Couche 2 (fenêtres streamées) — spike transport (2026-12-13)
+- **Constat de départ** : `services.window` de pleamar est MORT sur KWin (sonde probe_windows :
+  count=0 — wlr-foreign-toplevel only, documenté réf. §services). Remplacement KDE natif requis.
+- **Énumération fenêtres : OK** — `org_kde_plasma_window_management` (v21 ici) :
+  `window_with_uuid(id, uuid)` (v13+) + `get_window_by_uuid` → titre/app_id. Vérifié :
+  6 fenêtres (dolphin, orca, firefox ×2, steam, xwaylandvideobridge) avec uuid. `set_state`
+  dispo pour activer. PAS d'événement geometry : le placement exact des fenêtres n'est pas
+  exposé → v1 couche 2 = overview/grille (positions auto), pas réplique du bureau.
+- **zkde_screencast : MUET AU NIVEAU SESSION** — `stream_window(uuid)` ET `stream_output`
+  envoyés (WAYLAND_DEBUG preuve) → JAMAIS de `created` ni `failed`. Idem pour Spectacle
+  (`--record screen` = aucun fichier). KWin↔PipeWire vivant (client 67 dans pw-dump) mais
+  aucun node créé. Isolation faite : pas un problème d'identité client (.desktop
+  X-KDE-Wayland-Interfaces posé + kbuildsycoca6, toplevel mappé avec app_id — sans effet).
+  Lecture KWin (screencast_v1.cpp → screencastmanager.cpp) : le manager émet pourtant
+  windowScreencastRequested → findWindow → sendFailed si inconnu ; silence total = la chaîne
+  ne tourne pas côté serveur. **zkde non viable en l'état ; DMA-BUF/60 fps (plan Master)
+  reporté** tant que le pipeline KWin ne répond pas (piste : restart kwin — tue la session,
+  décision utilisateur — ou bug amont à rapporter).
+- **Voie retenue : `CaptureWindow(uuid)` D-Bus ScreenShot2 — PROUVÉE** — même mécanisme
+  pipe-fd que le backend lens/moniteur : frame fenêtre 2560×1366 lue et identifiée
+  visuellement (Dolphin, deux panneaux). screen-pixel étendu (`--window <uuid>`) pour la
+  preuve. → Couche 2 v1 = polling CaptureWindow (hash de changement, ~19 fps comme le
+  stream moniteur) branché sur `capture::Live` côté fenêtres ; DMA-BUF/zkde = upgrade v2.
+- Outil créé : `tools/zkde-spike/` (list/grab/grab-output ; garde les XML des 2 protocoles
+  KDE dans protocols/ — réutilisable quand zkde revivra).
+
 ## Wallpaper dans le shell (couche 1 « reconstruction ») — LIVRÉ (2026-12-13)
 - **Décision utilisateur (13/12)** : « on met pas un vrai wallpaper, on met un wallpaper DANS
   le shell — on oublie tout KDE, on fait une WM dans le shell ». skwd-wall = sélecteur/source
