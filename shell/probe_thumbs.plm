@@ -1,0 +1,27 @@
+// probe_thumbs.plm — mosaïque thumbnails sur KDE (backend CaptureWindow).
+// Usage : pleamar --scene probe_thumbs.plm --no-hud --seconds 12 \
+//           --record n_shots,n_pic,n_stale,cap
+scene ProbeThumbs {
+    surface { size: 900, 700; anchor: top; level: top; screens: "DP-2" }
+    permissions { services: "window", "window.*", "thumbnails", "thumbnails.*", "files" }
+    model wins max 8 { id: number; title: text; class: text; uuid: text }
+    service window as w { title: text; class: text; list: wins }
+    model shots max 8 { id: text; title: text; app: text; picture: image 400, 400; stale: bool }
+    service thumbnails as t { list: shots; capturing: bool }
+
+    fact n_shots: number = 0
+    fact n_pic: number = 0
+    fact n_stale: number = 0
+    fact cap = false
+
+    body { color: #14161a; opacity: 92%
+        box bg { at: 450, 350; size: 900, 700 } }
+    row { at: 450, 350; anchor: center; gap: 12
+        for s in shots {
+            column { gap: 6
+                image s.picture { size: 280, 190; fit: contain; opacity: if(s.stale, 0.5, 1) }
+                text "{s.app} · {s.title}" { size: 11; color: #dfe3ea; width: 280; lines: 1 }
+            }
+        }
+    }
+}

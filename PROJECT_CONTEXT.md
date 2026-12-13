@@ -314,6 +314,33 @@ brut RGBA8888 premultiplied, sans consentement, ~ms par région) — déjà épr
   fenêtres statiques coûtent ~0 (mesures brutes, sans hash).
 - État : backend dans le jalon pleamar local (pas de push amont — remote chez k4ditano).
 
+## Couche 2 : backend KWin de `services.thumbnails` (2026-12-13) — mosaïque live livrée
+- **Design** : le canal prévu par pleamar pour les mosaïques est `thumbnails` (picture par
+  fenêtre + want/live + stale). Backend KWin ajouté : liste via plasma-window-management
+  (uuid comme id), captures via `CaptureWindow` D-Bus sur un thread worker
+  (`thumbnails-kwin`), mêmes `taken()`/write_png/FRAMES ensuite. `handle` devenu Option
+  (None côté KWin), `start()` accepte plasma, `capturing`=true sur KDE.
+- **Cadence adaptative mesurée** : live à 50 ms (20 fps, spec Master), non-live 250 ms,
+  **backoff ×2 jusqu'à 2 s** tant que rien ne change ; détection de changement =
+  **64 pixels échantillonnés avec tolérance** (>16/255 sur >2 échantillons — curseur/gif
+  ne coûtent rien), JAMAIS le fingerprint global (hypersensible, cher). Init samples=MAX
+  (sinon une fenêtre toute noire n'était jamais poussée — bug mesuré n_pic=5).
+- **Downscale ≤400 dans le worker** avant fingerprint/push (la mosaïque affiche ≤400 px ;
+  sinon 14 Mo copiés/uploadés par frame pour rien — c'était le 1er goulot, 51 % CPU).
+- **Chiffres mesurés (sonde probe_thumbs, 6 fenêtres réelles)** : n_shots=6, n_pic=6,
+  cap=1. CPU total ~39 % d'UN cœur (thumbnails-kwin ~8,8 s/25 s) avec 2-3 fenêtres
+  réellement animées (Firefox ×2 : pages animées) + 3 statiques en backoff ; 48 captures/s
+  observées sur le bus = ~20 fps par fenêtre animée ✓ budget Master (statiques ≈ 0).
+  Rendu négligeable (workshop 0,5 s). Le coût résiduel = le transfert CaptureWindow
+  (14 Mo/appel pour une fenêtre maximisée à 20 fps) — plafond du polling D-Bus, levable
+  seulement par transport DMA-BUF (zkde, mort pour l'instant).
+- **Stale** : échec de capture (fenêtre partie/non capturable) → stale=true, dernière
+  image gardée ✓ implémenté ; minimisé sur KWin : les captures continuent (n_stale=0
+  après min_test — KWin rend les fenêtres minimisées), comportement meilleur que la spec.
+- **Reste du lot (brief Master suivant)** : clic miniature → window.activate + test
+  focus-clavier (la surface shell doit rendre le focus clavier après activation) ;
+  intégration de la mosaïque dans l'île (la sonde prouve le backend).
+
 ## skwd-wall installé + couche 1 VIDÉO vérifiée (2026-12-13)
 - **skwd-wall installé par l'utilisateur** (COPR : skwd-wall-v2, skwd-lens, skwd-paper-plasma) ;
   `skwd-walld.service` = active + **enabled** (autostart login). « Bizarre » rapporté par
