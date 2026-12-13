@@ -290,6 +290,18 @@ brut RGBA8888 premultiplied, sans consentement, ~ms par région) — déjà épr
 - Outil créé : `tools/zkde-spike/` (list/grab/grab-output ; garde les XML des 2 protocoles
   KDE dans protocols/ — réutilisable quand zkde revivra).
 
+## skwd-wall installé + couche 1 VIDÉO vérifiée (2026-12-13)
+- **skwd-wall installé par l'utilisateur** (COPR : skwd-wall-v2, skwd-lens, skwd-paper-plasma) ;
+  `skwd-walld.service` = active + **enabled** (autostart login). « Bizarre » rapporté par
+  l'utilisateur (« wallpaper mis sans lancer islansia ») = comportement PRÉVU : le démon
+  ré-applique la sélection au login, indépendamment de l'île (qui ne fait que lire
+  last-wallpaper.json pour la couche 1). Sélection réelle : vidéo One Piece 4K60
+  (Steam Workshop 431960, type=video, mute).
+- **Couche 1 vidéo : VÉRIFIÉE EN VRAI** — île relancée (pid 6930) : wp_kind=video au
+  démarrage (video.open + loop + mute côté logique), 0 erreur, cycles 18,5 ms ; deux
+  mesures pixel à 3 s d'écart (223,73/1,41 → 220,04/1,99) = la vidéo JOUE dans le shell.
+  Le chemin statique était déjà prouvé (magenta pixel-exact la veille).
+
 ## Wallpaper dans le shell (couche 1 « reconstruction ») — LIVRÉ (2026-12-13)
 - **Décision utilisateur (13/12)** : « on met pas un vrai wallpaper, on met un wallpaper DANS
   le shell — on oublie tout KDE, on fait une WM dans le shell ». skwd-wall = sélecteur/source
