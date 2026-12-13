@@ -337,6 +337,12 @@ brut RGBA8888 premultiplied, sans consentement, ~ms par région) — déjà épr
 - **Stale** : échec de capture (fenêtre partie/non capturable) → stale=true, dernière
   image gardée ✓ implémenté ; minimisé sur KWin : les captures continuent (n_stale=0
   après min_test — KWin rend les fenêtres minimisées), comportement meilleur que la spec.
+- **Captures parallèles (idée utilisateur 13/12, vérifiée)** : un thread par fenêtre
+  (superviseur + `thumb-kwin-<seq>`) au lieu du round-robin séquentiel. Gain mesuré
+  AVANT implémentation : 4 captures parallèles = 37 ms vs 75 ms séquentiel (×2 — KWin
+  sérialise en partie). Après : 6 threads visibles, charge étalée (3 fenêtres animées
+  ~10 %/cœur chacune, statiques en backoff ~1 %). Le CPU TOTAL ne change pas (porté par
+  le contenu réellement animé) — le gain est la latence et la répartition entre cœurs.
 - **Reste du lot (brief Master suivant)** : clic miniature → window.activate + test
   focus-clavier (la surface shell doit rendre le focus clavier après activation) ;
   intégration de la mosaïque dans l'île (la sonde prouve le backend).
