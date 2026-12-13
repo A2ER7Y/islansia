@@ -347,6 +347,29 @@ brut RGBA8888 premultiplied, sans consentement, ~ms par région) — déjà épr
   focus-clavier (la surface shell doit rendre le focus clavier après activation) ;
   intégration de la mosaïque dans l'île (la sonde prouve le backend).
 
+## Review Master 2026-12-13 — lots appliqués (pleamar c66ac6a)
+- **Lot 1 (pixel-identical)** : a1 swap R↔B en place (zéro alloc sur stride=4w,
+  test unitaire oracle vs ancienne formule ; bench 20× capture_screen = **12,8 ms/appel**,
+  baseline ~20 ms) ; a2 proxy ScreenShot2 mémoïsé (OnceLock) ; a4 fingerprint AVANT
+  construction de la liste dans report() ; b1 struct KwinJob morte supprimée ;
+  b2 guard KWIN_STOPS scopé (ne survit plus au sleep du superviseur).
+- **Lot 2 (nettoyages)** : b4 never_loop files.pick → `answers.next()` hors boucle
+  (comportement identique) ; b3 champ `manifest` retiré de libs::Resolved (vérification
+  interne conservée) ; b5 boxed_local → ToRender::Backdrop dé-boxé (~80 o),
+  unused_mut render, create_buffer droppé ; b6 ToRender::Scene boxé →
+  `size_of::<ToRender>() < 100` (assert en test).
+- **c2 (correctif — mon bug du lot parallèle)** : le backoff ×2→2 s était cassé par
+  `sleep(interval.min(100ms))` ; attente tronçonnée 50 ms qui honore l'intervalle entier.
+  Mesuré : **207 CaptureWindow/60 s** pour 6 fenêtres (~3,45/s, attendu backoff ~3/s ✓ ;
+  ~3600 avant fix). Réponse au stop ≤ 50 ms.
+- **Vérifs globales** : 424 tests passent (2 nouveaux : oracle swap, taille ToRender),
+  0 échec, 0 erreur clippy (never_loop résolu), sonde probe_thumbs 60 s : n_pic=6,
+  n_stale=0, 0 panique.
+- **Non faits (questions au propriétaire, item 1)** : c1 double-buffer backdrops (banc
+  ghost/strobe d'abord), c4 hot-reload thumbnails (autorisation), b8 archivage sondes,
+  c10 timing, c13 priorité. Lot 3 (a5 atomiques→eventfd, a6 policy pipe, a7 text.rs
+  sans Mutex) remis à une session mesurée dédiée (touche l'ordonnancement du shell).
+
 ## skwd-wall installé + couche 1 VIDÉO vérifiée (2026-12-13)
 - **skwd-wall installé par l'utilisateur** (COPR : skwd-wall-v2, skwd-lens, skwd-paper-plasma) ;
   `skwd-walld.service` = active + **enabled** (autostart login). « Bizarre » rapporté par
